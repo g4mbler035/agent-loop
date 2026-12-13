@@ -1,12 +1,14 @@
 """Fixes from the v0.3 review: Windows shims, sandboxed evaluators, honest
 cleanup, red gates, routing, waivers, model detection."""
 import json
+import subprocess
 import os
 from pathlib import Path
 import sys
 import unittest
 from unittest import mock
 
+from support import CLI
 from test_v03 import Project
 
 
@@ -101,3 +103,25 @@ class EvaluatorSandboxTests(Project):
         self.assertIn("Edit", denied)
         read = launch_argv("claude", Path("."), Path("."), None, "read", [])
         self.assertNotIn("Bash(git checkout:*)", read)
+
+
+class CleanupVerificationTests(Project):
+    def test_docker_kind_without_docker_is_not_checked(self):
+        self.init()
+        with mock.patch.dict(os.environ, {"PATH": str(Path(self.temp.name) / "empty")}):
+            result = subprocess.run([sys.executable, str(CLI), "--project", str(self.root), "absent", "--kind", "docker-container", "--name", "loop-x"], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(json.loads(result.stdout)["status"], "not_checked")
+
+    def test_path_kind_checks_the_run_worktree(self):
+        self.init(gates=False)
+        worktree = Path(self.temp.name) / "wt"
+        self.git("worktree", "add", "-b", "wt", str(worktree))
+        run = self.call("start", "--mode", "research", "--brief-text", "q", "--criterion", "a", "--workspace", worktree)
+        name = "loop-" + run["id"] + "-scratch"
+        (worktree / name).write_text("left behind")
+        spec = self.root / ".loop/spec.json"
+        spec.write_text(json.dumps({"name": name, "cleanup": [sys.executable, "-c", "pass"], "verify_absent": "path"}))
+        self.call("resource", "--run", run["id"], "--spec", spec)
+        state = self.call("resource", "--run", run["id"], "--cleanup")
+        self.assertEqual(state["resources"][name]["status"], "cleanup_failed")

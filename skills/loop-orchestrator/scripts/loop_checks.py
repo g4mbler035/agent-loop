@@ -60,9 +60,10 @@ def run_checks(profile, workspace, destination, state=None):
     return {"status": status, "missing_required_kinds": missing, "checks": results, "profile_digest": digest(profile), "finished_at": now()}
 
 
-def absence_argv(kind, name, project):
-    """argv that exits 0 only when the named resource no longer exists."""
-    return [sys.executable, str(Path(__file__).resolve().parent / "loopctl.py"), "--project", str(project), "absent", "--kind", kind, "--name", name]
+def absence_argv(kind, name, project, root):
+    """argv that exits 0 only when the named resource is verifiably gone.
+    `root` is where the run created it: the run's workspace, not the project."""
+    return [sys.executable, str(Path(__file__).resolve().parent / "loopctl.py"), "--project", str(project), "absent", "--kind", kind, "--name", name, "--root", str(root)]
 
 
 def is_absent(kind, name, workspace):
@@ -70,8 +71,7 @@ def is_absent(kind, name, workspace):
         return not inside(Path(workspace) / name, workspace).exists()
     docker = shutil.which("docker")
     if not docker:
-        # Without Docker nothing can be running under that name, but say so plainly.
-        return True
+        raise OSError("docker is not on PATH, so absence cannot be verified")
     noun = kind.split("-", 1)[1]
     listing = {"container": ["ps", "-a", "--format", "{{.Names}}"], "volume": ["volume", "ls", "--format", "{{.Name}}"], "network": ["network", "ls", "--format", "{{.Name}}"]}[noun]
     result = subprocess.run([docker, *listing], capture_output=True, text=True)

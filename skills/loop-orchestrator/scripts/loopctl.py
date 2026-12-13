@@ -203,8 +203,14 @@ def cmd_feature_plan(ctx, args):
 
 
 def cmd_absent(ctx, args):
-    absent = is_absent(args.kind, args.name, ctx["root"])
-    return {"kind": args.kind, "name": args.name, "absent": absent, "status": "pass" if absent else "fail"}
+    root = Path(args.root).resolve() if args.root else ctx["root"]
+    if root != ctx["root"]:
+        same_workspace(ctx["root"], root)
+    try:
+        absent = is_absent(args.kind, args.name, root)
+    except OSError as exc:
+        return {"kind": args.kind, "name": args.name, "absent": None, "status": "not_checked", "error": str(exc)}
+    return {"kind": args.kind, "name": args.name, "root": str(root), "absent": absent, "status": "pass" if absent else "fail"}
 
 
 def resolve_brief(args, root):
@@ -488,7 +494,7 @@ def cmd_resource(ctx, args):
         if isinstance(spec.get("verify_absent"), str):
             if spec["verify_absent"] not in ABSENCE_KINDS:
                 raise LoopError("verify_absent must be an argv array or one of " + ", ".join(ABSENCE_KINDS))
-            spec["verify_absent"] = absence_argv(spec["verify_absent"], name if spec["verify_absent"] != "path" else spec.get("path", name), ctx["root"])
+            spec["verify_absent"] = absence_argv(spec["verify_absent"], name if spec["verify_absent"] != "path" else spec.get("path", name), ctx["root"], run["workspace"])
         for field in ("cleanup", "verify_absent"):
             if not isinstance(spec.get(field), list) or not spec[field] or not all(isinstance(s, str) and s for s in spec[field]):
                 raise LoopError(f"Resource {field} must be an argv array")
@@ -630,6 +636,7 @@ def parser():
     absent = sub.add_parser("absent", help="Exit 0 when a named resource no longer exists")
     absent.add_argument("--kind", choices=ABSENCE_KINDS, required=True)
     absent.add_argument("--name", required=True)
+    absent.add_argument("--root", help="Workspace the resource lives in (default: project root)")
     start = sub.add_parser("start", help="Start a run")
     start.add_argument("--mode", choices=MODES, required=True)
     start.add_argument("--feature", help="Folder with brief.md and criteria.json (written by loop-design)")
@@ -685,7 +692,7 @@ def main():
     try:
         result = execute(parser().parse_args())
         print(json.dumps(result, indent=2))
-        failed = result.get("status") == "fail" or result.get("gate", {}).get("status") == "fail"
+        failed = result.get("status") in ("fail", "not_checked") or result.get("gate", {}).get("status") == "fail"
         return 1 if failed else 0
     except (LoopError, OSError, ValueError) as exc:
         print(json.dumps({"error": str(exc)}), file=sys.stderr)
