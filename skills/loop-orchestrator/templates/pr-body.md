@@ -7,7 +7,8 @@ TASK_URL, .loop/features/NAME (local) or the shared design path.
 
 - Gates at COMMIT: list each check and result.
 - Acceptance: N of M criteria observed; list any not checked and why.
-- Review: rounds used / budget; blocking findings resolved.
+- Review: rounds used / budget; blocking findings resolved; reviewer harness (or "not cross-harness").
+- Waived: each criterion the user waived, with their reason, or "none".
 
 ## Decisions
 

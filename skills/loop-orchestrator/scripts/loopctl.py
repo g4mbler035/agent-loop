@@ -626,9 +626,17 @@ def cmd_waive(ctx, args):
     run = ctx["run"]
     if run["status"] not in ("active", "blocked", "exhausted", "paused"):
         raise LoopError("Waivers apply to an unfinished run")
+    if run.get("unattended"):
+        raise LoopError("Waivers need the user's decision; an unattended run reports the criterion as not checked instead")
     ids = {c["id"] for c in run["criteria"]}
     if args.criterion not in ids:
         raise LoopError(f"Unknown criterion {args.criterion}")
+    # Only a criterion evaluators could not check may be waived; a failed one goes back to the author.
+    round_dir = ctx["directory"] / "rounds" / str(run["round"])
+    statuses = [entry["status"] for name in ("acceptance", "review") if (round_dir / f"{name}.json").exists()
+                for entry in read_json(round_dir / f"{name}.json").get("criteria", []) if entry["id"] == args.criterion]
+    if not statuses or any(status != "not_checked" for status in statuses):
+        raise LoopError(f"{args.criterion} can be waived only when the current round's reports mark it not_checked (found: {statuses or 'no report'})")
     run.setdefault("waivers", {})[args.criterion] = {"reason": args.reason, "at": now()}
     if run["status"] in ("blocked", "exhausted") and run["round"]:
         # The waiver changes the judgment, not the candidate: let finish re-judge it.

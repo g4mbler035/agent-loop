@@ -278,3 +278,30 @@ class SmallFixTests(Project):
         bad = subprocess.run([sys.executable, str(CLI), "--project", str(self.root), "start", "--mode", "implementation", "--brief-text", "x", "--criterion", "y", "--author-host", "Bad Name"], capture_output=True, text=True)
         self.assertEqual(bad.returncode, 2)
         self.assertIn("lowercase", bad.stderr)
+
+
+class WaiverLimitTests(Project):
+    def setup_round(self, status, unattended=False):
+        self.init(gates=False)
+        artifact = self.root / "report.md"
+        artifact.write_text("answer")
+        args = ["start", "--mode", "research", "--brief-text", "q", "--criterion", "a", "--criterion", "b"] + (["--unattended"] if unattended else [])
+        run = self.call(*args)
+        submitted = self.call("submit", "--run", run["id"], "--artifact", artifact)
+        report = json.loads(self.report(submitted, "r1"))
+        report["verdict"] = "revise"
+        report["criteria"][1] = {"id": "AC-2", "status": status, "evidence": ["x"]}
+        self.call("review", "--run", run["id"], "--report", "-", stdin=json.dumps(report))
+        return run["id"]
+
+    def test_failed_criterion_cannot_be_waived(self):
+        run_id = self.setup_round("fail")
+        self.assertIn("not_checked", self.call("waive", "--run", run_id, "--criterion", "AC-2", "--reason", "r", code=2)["error"])
+
+    def test_unattended_run_cannot_waive(self):
+        run_id = self.setup_round("not_checked", unattended=True)
+        self.assertIn("user", self.call("waive", "--run", run_id, "--criterion", "AC-2", "--reason", "r", code=2)["error"])
+
+    def test_pr_template_has_waived_line(self):
+        from test_v03 import TEMPLATES
+        self.assertIn("Waived:", (TEMPLATES / "pr-body.md").read_text())
