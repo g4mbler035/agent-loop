@@ -79,3 +79,25 @@ class InstallerTests(unittest.TestCase):
             self.assertFalse((target / "loop-run").exists())
             self.assertTrue((target / "unrelated").exists())
             self.assertFalse((target / installer.MANIFEST).exists())
+
+    def test_v01_reviewer_skills_migrate_to_backed_up_role_references(self):
+        import json
+        installer.install(self.targets)
+        retired = ["loop-review-" + name for name in ("design", "implementation", "research", "learning")]
+        for target in self.targets:
+            manifest = target / installer.MANIFEST
+            value = json.loads(manifest.read_text())
+            value["version"] = "0.1.0"
+            for name in retired:
+                old = target / name
+                old.mkdir()
+                (old / "SKILL.md").write_text("Old managed reviewer instructions")
+                value["skills"][name] = installer.hashes(old)
+            manifest.write_text(json.dumps(value))
+        result = installer.install(self.targets)
+        self.assertTrue(installer.install(self.targets, check=True)["verified"])
+        for target, backup in zip(self.targets, result["backups"]):
+            for name in retired:
+                self.assertFalse((target / name).exists())
+                self.assertEqual((Path(backup) / name / "SKILL.md").read_text(), "Old managed reviewer instructions")
+            self.assertTrue((target / "loop-orchestrator/references/roles/review-implementation.md").is_file())

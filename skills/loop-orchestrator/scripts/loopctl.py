@@ -640,7 +640,7 @@ def parser():
 def main():
     try:
         result = execute(parser().parse_args())
-        print(json.dumps(result, indent=2, ensure_ascii=False))
+        print(json.dumps(result, indent=2))
         return 1 if result.get("status") == "fail" else 0
     except (LoopError, OSError) as exc:
         print(json.dumps({"error": str(exc)}), file=sys.stderr)

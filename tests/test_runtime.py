@@ -346,3 +346,11 @@ class RuntimeTests(unittest.TestCase):
             release.touch()
             stdout, stderr = process.communicate(timeout=10)
         self.assertEqual(process.returncode, 0, stdout + stderr)
+
+    def test_unicode_task_roundtrips_without_locale_dependency(self):
+        task = self.root / ".loop/input.txt"
+        content = "Istraživanje — 日本語\nCompare the supplied materials."
+        task.write_text(content, encoding="utf-8")
+        result = self.call("task", "--provider", "text", "--input", task)
+        self.assertEqual(result["body"], content)
+        self.assertEqual(json.loads(Path(result["path"]).read_text(encoding="utf-8"))["body"], content)

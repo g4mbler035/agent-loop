@@ -28,3 +28,15 @@ class TaskTests(unittest.TestCase):
         self.assertEqual(parse_receipt("codex", receipt), {"session_id": "real-id", "model": None})
         with self.assertRaises(ValueError):
             parse_receipt("codex", receipt + '\n{"type":"thread.started","thread_id":"other"}')
+
+    def test_different_model_policy_requires_observed_metadata(self):
+        run = {"mode": "implementation", "review_policy": {"require_different_model": True}, "workers": {"a": {"role": "author", "requested_model": "model-a"}, "r": {"role": "review", "model": "model-b"}}}
+        candidate = {"author_id": "a", "snapshot": {"digest": "commit"}}
+        report = {"artifact_digest": "commit", "reviewer_id": "r", "independent": True, "verdict": "pass", "rubric": [{"id": key, "status": "pass", "evidence": ["Inspected fixture"]} for key in ("correctness", "architecture", "test_quality")], "findings": []}
+        with self.assertRaisesRegex(loop.LoopError, "not demonstrated"):
+            loop.validate_review(report, run, candidate)
+        run["workers"]["a"]["model"] = "model-b"
+        with self.assertRaisesRegex(loop.LoopError, "not demonstrated"):
+            loop.validate_review(report, run, candidate)
+        run["workers"]["a"]["model"] = "model-a"
+        self.assertEqual(loop.validate_review(report, run, candidate)["verdict"], "pass")

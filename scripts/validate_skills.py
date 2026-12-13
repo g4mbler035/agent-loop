@@ -14,16 +14,16 @@ def validate():
     directories = sorted(path for path in SKILLS.iterdir() if path.is_dir())
     for directory in directories:
         path = directory / "SKILL.md"
-        text = path.read_text()
+        text = path.read_text(encoding="utf-8")
         front = text.split("---", 2)
         if len(front) != 3 or not re.search(rf"^name: {re.escape(directory.name)}$", front[1], re.M) or not re.search(r"^description: .+", front[1], re.M):
             errors.append(f"{path}: invalid frontmatter")
         if directory.name in PUBLIC:
-            policy = (directory / "agents/openai.yaml").read_text()
+            policy = (directory / "agents/openai.yaml").read_text(encoding="utf-8")
             if "allow_implicit_invocation: false" not in policy or "disable-model-invocation: true" not in front[1]:
                 errors.append(f"{path}: explicit invocation policy missing")
         for document in directory.rglob("*.md"):
-            for link in re.findall(r"\]\(([^)]+)\)", document.read_text()):
+            for link in re.findall(r"\]\(([^)]+)\)", document.read_text(encoding="utf-8")):
                 if "://" not in link and not link.startswith("#"):
                     target = (document.parent / link.split("#")[0]).resolve()
                     if not target.is_relative_to(SKILLS) or not target.exists():
