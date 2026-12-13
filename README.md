@@ -2,6 +2,12 @@
 
 Skills for loops that check their own work: design, implementation, research, and learning. An author produces a candidate; independent evaluators (gates, an acceptance checker, a reviewer in a fresh session, by default on the other harness) judge it against fixed criteria; findings go back to the author for up to three rounds. Install once for Claude Code and Codex; each repo, course, or research topic keeps a small local `.loop/` profile.
 
+![How agent-loop works: you hand over work, five skills on your machine run it through a shared checking cycle, each project keeps a small .loop folder, and you get a pull request, report or notes to review](docs/diagrams/how-it-works.svg)
+
+One round: findings from the gate, the acceptance check and the review go back to the author together, until everything passes or the round budget runs out.
+
+![One round: author, gate, acceptance check and cross-harness review, with failures going back to the author](docs/diagrams/one-round.svg)
+
 ## Install
 
 Python 3.11+ on macOS, Linux, or Windows. Code work also needs Git and a forge CLI such as `gh`. Optional worker launch needs Codex CLI or Claude Code.
@@ -51,6 +57,7 @@ Launched code evaluators work in a disposable worktree of the candidate commit. 
 | `skills/` | The six skills. Helper: `loop-orchestrator/scripts/`. Templates for every file and JSON shape: `loop-orchestrator/templates/` |
 | `examples/` | One worked brief + criteria per mode (repo only; default criteria per mode ship in `templates/`) |
 | `docs/architecture.md` | Module boundaries and design decisions |
+| `docs/diagrams/` | The README diagrams; regenerate with `python scripts/diagrams.py` |
 | `CHANGELOG.md` | Releases; the version lives in `loop_core.py` |
 
 ## Develop
@@ -65,3 +72,11 @@ CI runs both on Ubuntu, macOS, and Windows with Python 3.11 and 3.14. Tests use 
 ## Limits
 
 Coordination is cooperative: receipts and reports are local files that a coordinator could forge, and a zero exit code says nothing about test quality. Multi-repo work is a validated checklist, not automation. Live Linear writes, gh-stack submission, and T3 workers are documented but not yet exercised.
+
+## Contributing
+
+Issues are welcome: bugs, ideas and questions. Only the maintainer pushes branches and opens pull requests.
+
+## License
+
+[MIT](LICENSE)
