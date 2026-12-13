@@ -116,6 +116,22 @@ def convert(state, user_home):
     """Move a 0.3 project to the TOML layout; old files go to .loop/backup-0.3/."""
     backup = state / "backup-0.3"
     done = []
+    conflicts = []
+    features = [f for f in (sorted((state / "features").glob("*/")) if (state / "features").is_dir() else [])
+                if (f / "brief.md").exists() or (f / "criteria.json").exists()]
+    if legacy_layout(state) and project_config(state).exists():
+        conflicts.append(".loop/config.toml already exists")
+    for name in ("profile.json", "profile.md", "test-recipe.md"):
+        if legacy_layout(state) and (backup / name).exists():
+            conflicts.append(f"backup-0.3/{name} already exists")
+    for folder in features:
+        for old, new in (("brief.md", "spec.md"), ("criteria.json", "feature.toml")):
+            if (folder / old).exists() and (folder / new).exists():
+                conflicts.append(f"features/{folder.name}: both {old} and {new}")
+            if (folder / old).exists() and (backup / "features" / folder.name / old).exists():
+                conflicts.append(f"backup-0.3/features/{folder.name}/{old} already exists")
+    if conflicts:
+        raise LoopError("convert changed nothing; resolve these first (keep the newer file, move the other away): " + "; ".join(conflicts), reason="convert_conflict")
     if legacy_layout(state):
         profile = read_json(state / "profile.json")
         for name, field in (("profile.md", ("context", "notes")), ("test-recipe.md", ("recipe", "notes"))):
@@ -127,10 +143,8 @@ def convert(state, user_home):
                 backup.mkdir(exist_ok=True)
                 shutil.move(str(state / name), backup / name)
         done.append("config.toml")
-    for folder in sorted((state / "features").glob("*/")) if (state / "features").is_dir() else []:
+    for folder in features:
         brief, criteria = folder / "brief.md", folder / "criteria.json"
-        if not brief.exists() and not criteria.exists():
-            continue
         target = backup / "features" / folder.name
         target.mkdir(parents=True, exist_ok=True)
         if criteria.exists():
@@ -145,4 +159,6 @@ def convert(state, user_home):
         (user_home / "config.toml").write_text(toml_dumps(read_json(defaults), "# agent-loop global config (converted from defaults.json)"), encoding="utf-8")
         defaults.rename(user_home / "defaults.json.bak")
         done.append(str(user_home / "config.toml"))
+    elif defaults.exists():
+        done.append(f"skipped {defaults}: {user_home / 'config.toml'} already exists; merge it by hand, then remove defaults.json")
     return done

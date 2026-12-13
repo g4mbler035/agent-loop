@@ -216,7 +216,7 @@ def extract_json(text):
     raise LoopError("No JSON object found in the report")
 
 
-def normalize_report(raw, round_number, severities):
+def normalize_report(raw, round_number, severities, prefix="R"):
     """review --normalize: shape repairs that never change the verdict."""
     changes = []
     report = raw if isinstance(raw, dict) else extract_json(raw)
@@ -231,7 +231,7 @@ def normalize_report(raw, round_number, severities):
             changes.append(f"severity {finding.get('severity')!r} -> {mapped}" + ("" if word in severities else " (unknown: fail closed)"))
             finding["severity"] = mapped
         if not finding.get("id"):
-            finding["id"] = f"R{round_number}-{number}"
+            finding["id"] = f"{prefix}{round_number}-{number}"
             changes.append(f"assigned id {finding['id']}")
     blocking = any(isinstance(f, dict) and f.get("severity") == "blocking" for f in report.get("findings") or [])
     if report.get("verdict") == "pass" and blocking:

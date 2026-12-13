@@ -55,6 +55,10 @@ six-round pilot (24 real defects) and the design review on issue #6.
   resumes, the checkpoint triggers, and the token savings are tested with
   synthetic runs only. Reports are not yet constrained by the CLIs' JSON-schema
   flags.
+- Cleanup touches only what the run owns: `worktree` records the worktree and
+  branch it created, `cancel` removes only those, scratch removal uses exact
+  paths, `sweep` deletes a branch only at the tip it inspected, and `convert`
+  refuses to overwrite newer files.
 - `STATE_FORMAT` is 2. Runs started on 0.3 are read-only; start a new run.
 
 ## 0.3.1

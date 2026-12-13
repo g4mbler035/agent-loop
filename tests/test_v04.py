@@ -117,7 +117,7 @@ class LifecycleTests(Feature):
         self.assertEqual(done["branch_deleted"], "hello")
         self.assertFalse(worktree.exists())
         self.assertFalse((self.root / ".loop/features/hello/run").exists())
-        self.assertEqual(sorted(done["kept"]), ["feature.toml", "spec.md"])
+        self.assertEqual(done["kept_files"], ["feature.toml", "spec.md"])
         self.assertNotIn("hello", self.git("branch"))
 
     def test_sweep_cleans_merged_and_keeps_open(self):
@@ -312,3 +312,122 @@ class GuardTests(Feature):
 class StateTests(Project):
     def test_format_is_two(self):
         self.assertEqual((loop_core.VERSION, loop_core.STATE_FORMAT), ("0.4.0", 2))
+
+
+class ReviewRegressionTests(Feature):
+    """PR #7 review: each test reproduces one finding."""
+
+    def to_final(self, name, worktree, max_rounds=None):
+        self.round(name, worktree, "rev-1", [self.finding("R1-1", follow_up={"reason": "later"})], text="v = 1\n")
+        self.round(name, worktree, "rev-1", text="v = 2\n")
+        return self.call("status", "--feature", name)
+
+    def test_repeated_finish_keeps_a_failed_final_review(self):
+        name, worktree, run = self.feature(max_rounds=5)
+        run = self.to_final(name, worktree)
+        self.call("review", "--feature", name, "--report", "-", stdin=self.code_review(run, "rev-final", [self.finding("F-1", files=("other.py",))]))
+        self.assertEqual(self.call("finish", "--feature", name)["phase"], "needs_work")
+        again = self.call("finish", "--feature", name)
+        self.assertNotEqual(again["status"], "ready")
+        self.assertEqual(again["spent"], 2)
+
+    def test_unchecked_review_is_not_a_pass(self):
+        name, worktree, run = self.feature()
+        self.commit(worktree, "v = 1\n")
+        run = self.call("submit", "--feature", name)
+        self.call("review", "--feature", name, "--kind", "acceptance", "--report", "-", stdin=self.acceptance(run))
+        report = json.loads(self.code_review(run, "rev-1", verdict="revise"))
+        for item in report["rubric"]:
+            item["status"] = "not_checked"
+        self.call("review", "--feature", name, "--report", "-", stdin=json.dumps(report))
+        self.assertNotEqual(self.call("finish", "--feature", name)["status"], "ready")
+
+    def test_deferring_one_finding_cannot_clear_a_final_finding_with_the_same_id(self):
+        name, worktree, run = self.feature(max_rounds=5)
+        run = self.to_final(name, worktree)
+        stolen = self.code_review(run, "rev-final", [self.finding("R1-1", files=("data.py",))])
+        self.assertIn("already used", self.call("review", "--feature", name, "--report", "-", stdin=stolen, code=2)["error"])
+        out = self.call("review", "--feature", name, "--report", "-", "--normalize", stdin=stolen)
+        self.assertRegex(out["blocking"][0], r"^F\d+-1 ")
+        self.call("defer", "--feature", name, "--finding", "R1-1", "--reason", "User: later")
+        self.assertNotEqual(self.call("finish", "--feature", name)["status"], "ready")
+
+    def test_cancel_leaves_a_worktree_it_did_not_create(self):
+        self.init()
+        folder = self.root / ".loop/features/hello"
+        folder.mkdir(parents=True)
+        (folder / "spec.md").write_text("# Hello\n")
+        (folder / "feature.toml").write_text(toml_dumps({"criteria": [{"id": "AC-1", "description": "d", "required": True}]}))
+        other = Path(self.temp.name) / "mine"
+        self.git("worktree", "add", "-q", "-b", "mine", str(other))
+        (other / "notes.txt").write_text("uncommitted")
+        self.call("start", "--mode", "implementation", "--feature", "hello", "--workspace", other, "--author-host", "claude")
+        done = self.call("cancel", "--feature", "hello", "--reason", "User: drop")
+        self.assertIn("not created", done["kept"])
+        self.assertTrue((other / "notes.txt").exists())
+        self.assertIn("mine", self.git("branch"))
+
+    def test_cancel_removes_only_its_own_scratch(self):
+        name, worktree, run = self.feature()
+        neighbour = self.root / ".loop/worktrees/.scratch/hello-api-review"
+        neighbour.mkdir(parents=True)
+        self.call("cancel", "--feature", name, "--reason", "User: drop")
+        self.assertTrue(neighbour.exists())
+
+    def test_keep_remote_cancels_a_published_feature(self):
+        name, worktree, run = self.feature()
+        origin = Path(self.temp.name) / "origin.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
+        self.git("remote", "add", "origin", str(origin))
+        self.commit(worktree)
+        subprocess.run(["git", "-C", str(worktree), "push", "-q", "origin", "hello"], check=True, capture_output=True)
+        self.assertEqual(self.call("cancel", "--feature", name, "--reason", "User: drop", code=2)["reason"], "published")
+        self.assertEqual(self.call("cancel", "--feature", name, "--reason", "User: drop", "--keep-remote")["branch_deleted"], "hello")
+        self.assertIn("hello", subprocess.run(["git", "-C", str(origin), "branch"], capture_output=True, text=True).stdout)
+
+    def test_convert_refuses_to_overwrite_newer_files(self):
+        state = self.root / ".loop"
+        (state / "features/x").mkdir(parents=True)
+        (state / "profile.json").write_text(json.dumps({**tomllib.loads((TEMPLATES / "config.toml").read_text()), "project_id": "p"}))
+        (state / "features/x/brief.md").write_text("old")
+        (state / "features/x/spec.md").write_text("new")
+        self.assertEqual(self.call("convert", code=2)["reason"], "convert_conflict")
+        self.assertEqual((state / "features/x/spec.md").read_text(), "new")
+        self.assertTrue((state / "profile.json").exists())
+
+    def test_accept_counts_open_findings_of_a_blocked_round(self):
+        name, worktree, run = self.feature()
+        self.commit(worktree, "v = 1\n")
+        run = self.call("submit", "--feature", name)
+        blocked = json.loads(self.acceptance(run))
+        blocked["verdict"] = "blocked"
+        blocked["criteria"][0].update(status="not_checked", evidence=["no browser"])
+        self.call("review", "--feature", name, "--kind", "acceptance", "--report", "-", stdin=json.dumps(blocked))
+        self.call("review", "--feature", name, "--report", "-", stdin=self.code_review(run, "rev-1", [self.finding("R1-1")]))
+        self.assertEqual(self.call("finish", "--feature", name)["status"], "blocked")
+        accepted = self.call("accept", "--feature", name, "--reason", "User: ship it")
+        self.assertEqual(accepted["pr_first_line"], "Accepted by the user with 2 open findings.")
+
+    def test_resumed_builder_gets_the_redesign(self):
+        name, worktree, run = self.feature()
+        self.round(name, worktree, "rev-1", [self.finding("R1-1", design_concern="contradicts decision 2")], text="v = 1\n")
+        self.call("round-packet", "--feature", name, "--role", "author")
+        path = self.root / ".loop/features/hello/run/state.json"
+        state = json.loads(path.read_text())
+        state["sessions"]["author"] = "builder-1"
+        path.write_text(json.dumps(state))
+        self.call("checkpoint", "--feature", name, "--choice", "redesign", "--reason", "User: store a list")
+        packet = self.call("round-packet", "--feature", name, "--role", "author")
+        self.assertEqual(packet["kind"], "continued")
+        self.assertIn("User: store a list", Path(packet["packet"]).read_text())
+
+    def test_fix_range_starts_at_the_last_evaluated_candidate(self):
+        name, worktree, run = self.feature()
+        first = self.round(name, worktree, "rev-1", [self.finding("R1-1")], text="v = 1\n")
+        evaluated = self.call("status", "--feature", name)["candidate_digest"]
+        self.commit(worktree, "raise SystemExit(1)\n")
+        self.call("submit", "--feature", name, code=1)
+        self.commit(worktree, "v = 3\n")
+        self.call("submit", "--feature", name)
+        text = Path(self.call("round-packet", "--feature", name, "--role", "review")["packet"]).read_text()
+        self.assertIn(f"fix range: {evaluated}..", text)

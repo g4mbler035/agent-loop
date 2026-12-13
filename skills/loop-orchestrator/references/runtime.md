@@ -53,7 +53,7 @@ All take `--project PROJECT` and print a short summary (`--full` before the comm
 | `defer --finding ID… \| --file F --reason T` | The user defers blocking review findings (never acceptance criteria) |
 | `accept --reason T` | The user accepts an unfinished run with open findings; needs a green gate and cleaned resources; refused unattended |
 | `label --file F` | Coordinator labels per finding; rewrites `review-log.md` |
-| `cancel --reason T [--delete-remote\|--keep-remote]` | The user cancels a feature: deletes worktree, scratch, run, local branch; keeps `spec.md`, `feature.toml`, `history/` |
+| `cancel --reason T [--delete-remote\|--keep-remote]` | The user cancels a feature: deletes the run, its scratch checkouts and, only if `worktree` created them for this feature, the worktree and local branch; keeps `spec.md`, `feature.toml`, `history/`. A published branch needs one of the flags |
 | `resource --spec F` / `resource --cleanup` | Register / clean owned resources |
 | `absent --kind path\|docker-container\|docker-volume\|docker-network --name N [--root WORKSPACE]` | Exit 0 when verifiably gone; 1 when present or not verifiable |
 | `waive --criterion ID --reason T` | On the user's decision, accept a required criterion every current report marks `not_checked`; refused on unattended runs; re-opens judgment of the current candidate |

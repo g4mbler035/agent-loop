@@ -78,7 +78,8 @@ class EvaluatorSandboxTests(Project):
         self.assertNotEqual(scratch.resolve(), self.root.resolve())
         # v0.4: the scratch checkout is stable per run and role, so a resumed session finds it.
         self.assertEqual(scratch.resolve(), (self.root / ".loop/worktrees/.scratch" / f"{run['id']}-review").resolve())
-        self.assertIn(str(scratch.resolve()), self.git("worktree", "list"))
+        listed = [Path(line[9:]).resolve() for line in self.git("worktree", "list", "--porcelain").splitlines() if line.startswith("worktree ")]
+        self.assertIn(scratch.resolve(), listed)
         self.assertFalse((self.root / "evaluator-scratch.txt").exists())
 
     def test_evaluator_that_touches_candidate_is_rejected(self):

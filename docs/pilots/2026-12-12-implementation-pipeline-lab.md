@@ -5,8 +5,10 @@ feature in a real repository, delivered as a ready PR.
 
 ## Outcome
 
-Ready after 6 rounds. The reviewer raised 24 findings, all real defects. Without
-review the PR would have shipped them.
+Ready after 6 rounds. The reviewer raised 24 blocking findings. The coordinator
+judged all of them real defects; the per-finding criteria, resolutions and
+evidence stayed in the pipeline-lab project's local run folder and are not
+reproduced here, so treat the count as the coordinator's assessment.
 
 ## Why it took six rounds
 
