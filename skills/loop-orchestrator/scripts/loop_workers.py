@@ -4,6 +4,7 @@ Local files cannot attest identity. Receipts make the process auditable; they
 are optional for native subagents and recorded automatically for launches.
 """
 import json
+import re
 import shutil
 import subprocess
 
@@ -21,6 +22,47 @@ CLAUDE_GIT_SCRATCH = ["Bash(git apply:*)", "Bash(git revert --no-commit:*)", "Ba
 CLAUDE_DENY = ["Edit", "Write", "NotebookEdit", "Bash(git commit:*)", "Bash(git push:*)", "Bash(git remote:*)",
                "Bash(git stash:*)", "Bash(git checkout:*)", "Bash(git branch:*)", "Bash(git tag:*)", "Bash(git reset:*)",
                "Bash(gh:*)", "Bash(rm:*)"]
+
+
+# Phrases hosts use when an account has no usage, credits, or rate budget left.
+LIMIT_PATTERN = re.compile(r"usage[ _]limit|rate[ _]limit|quota|credit balance|insufficient[ _](?:credits|funds|quota)"
+                           r"|out of credits|too many requests|\b429\b|limit reached", re.IGNORECASE)
+# Notices hosts print as errors although the run continues.
+HOST_NOTICES = ("Skill descriptions were shortened", "Model metadata for")
+
+
+class WorkerUnavailable(ValueError):
+    """The host refused to work: no usage, credits, or rate budget left."""
+
+
+def failure_text(host, output, stderr):
+    """The host's own explanation of a failed run, newest message last."""
+    messages = []
+    if output.exists():
+        text = output.read_text(encoding="utf-8", errors="replace")
+        if host == "codex":
+            for line in text.splitlines():
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                item = event.get("item") if isinstance(event.get("item"), dict) else {}
+                for message in (event.get("message"), (event.get("error") or {}).get("message") if isinstance(event.get("error"), dict) else None, item.get("message") if item.get("type") == "error" else None):
+                    if isinstance(message, str) and not message.startswith(HOST_NOTICES):
+                        messages.append(message)
+        else:
+            try:
+                value = json.loads(text)
+                if isinstance(value, dict) and value.get("is_error"):
+                    messages.append(str(value.get("result") or value.get("subtype") or "error"))
+            except ValueError:
+                messages.append(text[-2000:])
+    if stderr.exists():
+        tail = stderr.read_text(encoding="utf-8", errors="replace").strip()[-2000:]
+        if tail:
+            messages.append(tail)
+    unique = list(dict.fromkeys(m.strip() for m in messages if m.strip()))
+    return " | ".join(unique[-3:]) or "no error message"
 
 
 def bash_prefix(argv):
@@ -118,11 +160,19 @@ def launch(host, workspace, prompt, destination, model=None, access="read", time
             terminate_tree(process)
             raise
     if process.returncode:
-        raise ValueError(f"Worker exited {process.returncode}; inspect {destination / 'stderr.log'}")
+        reason = failure_text(host, output, destination / "stderr.log")
+        if LIMIT_PATTERN.search(reason):
+            raise WorkerUnavailable(f"{host} is out of usage, credits, or rate limit: {reason}")
+        raise ValueError(f"{host} worker exited {process.returncode}: {reason} (logs: {output.name}, stderr.log in {destination})")
     text = output.read_text(encoding="utf-8")
     identity = parse_receipt(host, text)
     if host == "claude":
         (destination / "result.txt").write_text(str(json.loads(text).get("result", "")), encoding="utf-8")
+    if not model and "--model" in extra_args[:-1]:
+        model = extra_args[list(extra_args).index("--model") + 1]  # Set in profile hosts.HOST.extra_args.
+    if not identity.get("model") and model:
+        identity["model"] = model
+        identity["model_source"] = "requested"
     return {**identity, "requested_model": model, "host": host, "provenance": "captured-launch", "access": access, "argv": argv,
             "receipt": str(output), "result": str(destination / "result.txt")}
 

@@ -24,7 +24,7 @@ from loop_schema import (delivery_receipt, inline_criteria, validate_criteria, v
                          validate_review)
 from loop_checks import ABSENCE_KINDS, absence_argv, gate_preflight, is_absent, run_checks  # noqa: E402,F401
 from loop_platform import resolve_argv  # noqa: E402
-from loop_workers import HOSTS, LAUNCHABLE, launch, parse_receipt, route_reviewer  # noqa: E402
+from loop_workers import HOSTS, LAUNCHABLE, WorkerUnavailable, launch, parse_receipt, route_reviewer  # noqa: E402
 from loop_tasks import normalize, plan  # noqa: E402
 
 LOCAL_EXCLUDES = ["/.loop/"]
@@ -574,6 +574,8 @@ def worker_launch(ctx, args, lock_root):
     destination = ctx["state"] / "runs" / args.run / "workers" / uuid.uuid4().hex[:12]
     try:
         record = run_worker(plan, prompt, destination)
+    except WorkerUnavailable as exc:
+        raise LoopError(str(exc), reason="worker_unavailable") from exc
     except (ValueError, subprocess.TimeoutExpired) as exc:
         raise LoopError(str(exc)) from exc
     with locked(lock_root, wait=60):
@@ -838,7 +840,10 @@ def main():
         failed = result.get("status") in ("fail", "not_checked") or result.get("gate", {}).get("status") == "fail"
         return 1 if failed else 0
     except (LoopError, OSError, ValueError) as exc:
-        print(json.dumps({"error": str(exc)}), file=sys.stderr)
+        error = {"error": str(exc)}
+        if getattr(exc, "reason", None):
+            error["reason"] = exc.reason
+        print(json.dumps(error), file=sys.stderr)
         return 2
     except KeyboardInterrupt:
         print(json.dumps({"error": "Interrupted; owned process stopped. Resume the run when ready."}), file=sys.stderr)

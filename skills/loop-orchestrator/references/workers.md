@@ -26,6 +26,8 @@ The helper runs the CLI synchronously, saves its output and session under `.loop
 
 `worker-launch` holds the run lock only to prepare and to register, so a reviewer and a checker for one run can launch in parallel. A candidate submitted while a worker runs voids that worker's output.
 
+A failed launch reports the host's own error text. When that text shows the account has no usage, credits, or rate budget left, the error JSON carries `"reason": "worker_unavailable"`, so automation can branch without parsing prose. A model set as `--model M` in `hosts.HOST.extra_args` is recorded on the worker (`model_source: requested`) when the host's output does not name one.
+
 Every launch also gets read access to `.loop/` (Claude `--add-dir`). After a code evaluator, the helper also compares every ref of the repository (branches, tags, stash) with the state before the launch, because worktree removal does not undo ref changes.
 
 ### Preparing evaluators: `evaluation` in profile.json

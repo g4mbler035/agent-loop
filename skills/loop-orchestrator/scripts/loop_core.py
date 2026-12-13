@@ -15,7 +15,7 @@ from loop_platform import file_lock
 
 # Package version: changes with every release. Only this file and the installer's
 # manifest carry it; the installer reads it from here.
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 # Run-state format: changes only when saved run state stops being readable by
 # this helper. A package bump that keeps the format leaves active runs usable.
 STATE_FORMAT = 1
@@ -25,7 +25,11 @@ TEMPLATES = SCRIPTS.parent / "templates"
 
 
 class LoopError(Exception):
-    pass
+    """A refused command. `reason`, when set, is a stable machine-readable code."""
+
+    def __init__(self, message, reason=None):
+        super().__init__(message)
+        self.reason = reason
 
 
 def now():

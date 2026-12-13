@@ -46,7 +46,7 @@ All take `--project PROJECT`; run commands also take `--run ID`.
 | `waive --criterion ID --reason T` | On the user's decision, accept a required criterion every current report marks `not_checked`; refused on unattended runs; re-opens judgment of the current candidate |
 | `block --reason T` · `pause` · `resume --reason T [--extra-rounds N]` · `invalidate --reason T` | Flow control |
 
-Exit codes: 0 ok; 1 a check or gate failed, or could not be verified (JSON on stdout); 2 refused (JSON `error` on stderr).
+Exit codes: 0 ok; 1 a check or gate failed, or could not be verified (JSON on stdout); 2 refused (JSON `error` on stderr, plus a stable `reason` code where one applies, e.g. `worker_unavailable`).
 
 ## States
 
