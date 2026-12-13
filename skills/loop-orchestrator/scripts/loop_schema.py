@@ -64,10 +64,32 @@ def validate_profile(profile):
         raise LoopError("agentic must be an object")
     if profile.get("agentic", {}).get("enabled") and not policy["agent_eval"]["required"]:
         raise LoopError("Agentic projects must require agent_eval checks")
+    validate_evaluation(profile.get("evaluation", {}))
     delivery = profile.get("delivery", {}).get("implementation", "ready-pr")
     if delivery not in ("ready-pr", "branch"):
         raise LoopError("delivery.implementation must be ready-pr or branch")
     return profile
+
+
+def argv_list(value, field):
+    if not isinstance(value, list) or not all(isinstance(a, list) and a and all(isinstance(x, str) and x for x in a) for a in value):
+        raise LoopError(f"evaluation.{field} must be a list of argv arrays")
+
+
+def validate_evaluation(evaluation):
+    """Optional profile section for launched evaluators (see workers.md)."""
+    if not isinstance(evaluation, dict):
+        raise LoopError("evaluation must be an object")
+    argv_list(evaluation.get("scratch_setup", []), "scratch_setup")
+    argv_list(evaluation.get("acceptance_commands", []), "acceptance_commands")
+    copy = evaluation.get("scratch_copy", [])
+    if not isinstance(copy, list) or not all(isinstance(c, str) and c and not Path(c).is_absolute() and ".." not in Path(c).parts for c in copy):
+        raise LoopError("evaluation.scratch_copy must list relative paths inside the workspace")
+    for flag in ("acceptance_launch", "acceptance_network"):
+        if not isinstance(evaluation.get(flag, False), bool):
+            raise LoopError(f"evaluation.{flag} must be boolean")
+    if evaluation.get("acceptance_launch") and not evaluation.get("acceptance_commands"):
+        raise LoopError("evaluation.acceptance_launch needs acceptance_commands: how to start and probe the system")
 
 
 def validate_criteria(criteria):

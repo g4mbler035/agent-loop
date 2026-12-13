@@ -23,6 +23,7 @@ from loop_core import (LoopError, MODES, STATE_FORMAT, TEMPLATES, VERSION, diges
 from loop_schema import (delivery_receipt, inline_criteria, validate_criteria, validate_profile,  # noqa: E402,F401
                          validate_review)
 from loop_checks import ABSENCE_KINDS, absence_argv, gate_preflight, is_absent, run_checks  # noqa: E402,F401
+from loop_platform import resolve_argv  # noqa: E402
 from loop_workers import HOSTS, LAUNCHABLE, launch, parse_receipt, route_reviewer  # noqa: E402
 from loop_tasks import normalize, plan  # noqa: E402
 
@@ -463,14 +464,35 @@ def author_host(run):
     return None if host in (None, "native") else host
 
 
+def repository_refs(workspace):
+    """Every ref of the shared repository, stash included. Worktree removal
+    does not undo ref changes, so evaluators must leave these untouched."""
+    return git(workspace, "for-each-ref", "--format=%(refname) %(objectname)")
+
+
 @contextmanager
-def scratch_worktree(run):
-    """A disposable detached worktree at the candidate commit, removed afterwards."""
+def scratch_worktree(run, evaluation, logs):
+    """A disposable detached worktree at the candidate commit, prepared with the
+    profile's copied files and setup commands, removed afterwards."""
     workspace = Path(run["workspace"])
     folder = Path(tempfile.mkdtemp(prefix=f"loop-{run['id']}-scratch-"))
     folder.rmdir()
     git(workspace, "worktree", "add", "--detach", str(folder), run["candidate_digest"])
     try:
+        for relative in evaluation.get("scratch_copy", []):
+            source = inside(workspace / relative, workspace)
+            if not source.exists():
+                raise LoopError(f"evaluation.scratch_copy: {relative} does not exist in the workspace")
+            target = folder / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            (shutil.copytree if source.is_dir() else shutil.copy2)(source, target)
+        for number, argv in enumerate(evaluation.get("scratch_setup", []), 1):
+            log = logs / f"setup-{number}.log"
+            logs.mkdir(parents=True, exist_ok=True)
+            with log.open("wb") as stream:
+                code = subprocess.run(resolve_argv(argv), cwd=folder, stdout=stream, stderr=subprocess.STDOUT, timeout=1800).returncode
+            if code:
+                raise LoopError(f"Scratch setup {' '.join(argv)} exited {code}; see {log}")
         yield folder
     finally:
         subprocess.run(["git", "-C", str(workspace), "worktree", "remove", "--force", str(folder)], capture_output=True)
@@ -478,46 +500,89 @@ def scratch_worktree(run):
         subprocess.run(["git", "-C", str(workspace), "worktree", "prune"], capture_output=True)
 
 
-def cmd_worker_launch(ctx, args):
+def prepare_launch(ctx, args):
+    """Under the run lock: decide host, access, and what the worker may do."""
     run, directory = ctx["run"], ctx["directory"]
     if run["status"] not in ("active", "blocked"):
         raise LoopError("Workers can only join an active or blocked run")
     profile = read_json(directory / "profile.json")
     settings = effective_settings(profile)
+    evaluation = profile.get("evaluation", {})
     host = args.host
     if not host and args.role != "author":
         source = author_host(run)
         if not source:
-            raise LoopError("Author's harness is unknown, so routing cannot pick a reviewer. Start with --author-host claude|codex "
+            raise LoopError("Author's harness is unknown, so routing cannot pick a reviewer. Start with --author-host HOST "
                             "(a Claude Code subagent is claude), or pass --host")
         host = route_reviewer(settings, source)
         if not host:
             raise LoopError(f"No routing rule for author host {source}; add one to review.routing or pass --host")
     if host not in LAUNCHABLE:
-        raise LoopError("Workers can be launched on codex or claude only")
-    evaluator = args.role != "author"
+        raise LoopError(f"Workers can be launched on {' or '.join(LAUNCHABLE)} only; run {host} workers yourself and import their receipt")
     code = run["mode"] == "implementation"
-    if evaluator and code and run["round"] < 1:
-        raise LoopError("Submit a candidate before launching evaluators")
-    prompt = Path(args.prompt).read_text(encoding="utf-8")
-    common = dict(model=args.model, timeout=args.timeout, extra_args=settings["hosts"].get(host, {}).get("extra_args", []), read_dirs=[ctx["state"]])
-    destination = directory / "workers" / uuid.uuid4().hex[:12]
-    try:
-        if evaluator and code:
-            before = current_round(directory, run)[1]["snapshot"]
-            with scratch_worktree(run) as scratch:
-                record = launch(host, scratch, prompt, destination, access="scratch", commands=[c["argv"] for c in profile["checks"]], **common)
-            try:
-                unchanged = snapshot(run) == before
-            except LoopError:
-                unchanged = False
-            if not unchanged:
-                raise LoopError("The evaluator changed the candidate workspace; its output cannot count. Restore the candidate and relaunch")
+    plan = {"host": host, "code": code, "evaluation": evaluation, "workspace": run["workspace"],
+            "common": dict(model=args.model, timeout=args.timeout, extra_args=settings["hosts"].get(host, {}).get("extra_args", []), read_dirs=[str(ctx["state"])])}
+    if args.role == "author":
+        plan["access"] = "author"
+    elif not code:
+        plan["access"] = "read"
+    else:
+        if run["round"] < 1:
+            raise LoopError("Submit a candidate before launching evaluators")
+        candidate = current_round(directory, run)[1]
+        plan.update(candidate=candidate["snapshot"], refs=repository_refs(run["workspace"]), run_for_scratch={"id": run["id"], "workspace": run["workspace"], "candidate_digest": run["candidate_digest"]})
+        checks = [c["argv"] for c in profile["checks"]]
+        if args.role == "review":
+            plan.update(access="review", commands=checks)
         else:
-            record = launch(host, Path(run["workspace"]), prompt, destination, access="author" if not evaluator else "read", **common)
+            if not evaluation.get("acceptance_launch"):
+                raise LoopError("Launched acceptance checkers need evaluation.acceptance_launch and acceptance_commands in the profile. "
+                                "Otherwise run the checker as a native subagent with your own permissions")
+            loopctl = str(Path(__file__).resolve())
+            helper = [[exe, loopctl] for exe in (sys.executable, "python", "python3")]
+            plan.update(access="acceptance", commands=checks + evaluation["acceptance_commands"] + helper,
+                        network=evaluation.get("acceptance_network", False), write_dirs=[str(ctx["state"])])
+    return plan
+
+
+def run_worker(plan, prompt, destination):
+    """Outside any lock: the worker may run for many minutes."""
+    common = dict(plan["common"])
+    extra = {k: plan[k] for k in ("commands", "network", "write_dirs") if k in plan}
+    if plan["access"] in ("review", "acceptance"):
+        with scratch_worktree(plan["run_for_scratch"], plan["evaluation"], destination) as scratch:
+            record = launch(plan["host"], scratch, prompt, destination, access=plan["access"], **common, **extra)
+        workspace = Path(plan["workspace"])
+        try:
+            head = git(workspace, "rev-parse", "HEAD")
+            clean = not git(workspace, "status", "--porcelain", "--untracked-files=all")
+        except LoopError:
+            head, clean = None, False
+        if head != plan["candidate"]["digest"] or not clean or repository_refs(workspace) != plan["refs"]:
+            raise LoopError("The evaluator changed the candidate workspace or the repository's refs; its output cannot count. Restore them and relaunch")
+        return record
+    return launch(plan["host"], Path(plan["workspace"]), prompt, destination, access=plan["access"], **common, **extra)
+
+
+def worker_launch(ctx, args, lock_root):
+    """worker-launch holds the run lock only to prepare and to register, so
+    the acceptance checker and the reviewer can run at the same time."""
+    prompt = Path(args.prompt).read_text(encoding="utf-8")
+    with locked(lock_root, wait=60):
+        ctx["directory"], ctx["run"] = load_run(ctx["state"], args.run)
+        plan = prepare_launch(ctx, args)
+    destination = ctx["state"] / "runs" / args.run / "workers" / uuid.uuid4().hex[:12]
+    try:
+        record = run_worker(plan, prompt, destination)
     except (ValueError, subprocess.TimeoutExpired) as exc:
         raise LoopError(str(exc)) from exc
-    register(run, record, args.role)
+    with locked(lock_root, wait=60):
+        directory, run = load_run(ctx["state"], args.run)
+        if plan.get("candidate") and run.get("candidate_digest") != plan["candidate"]["digest"]:
+            raise LoopError("A new candidate was submitted while the worker ran; its output belongs to the old one")
+        register(run, record, args.role)
+        save_run(directory, run)
+        return run
 
 
 def cmd_decision(ctx, args):
@@ -635,7 +700,7 @@ def cmd_status(ctx, args):
 PROJECT_COMMANDS = {"init": cmd_init, "validate": cmd_validate, "settings": cmd_settings, "baseline": cmd_baseline,
                     "task": cmd_task, "feature-plan": cmd_feature_plan, "absent": cmd_absent, "start": cmd_start}
 RUN_COMMANDS = {"status": cmd_status, "submit": cmd_submit, "round": cmd_round, "check": cmd_check, "review": cmd_review,
-                "finish": cmd_finish, "worker": cmd_worker, "worker-launch": cmd_worker_launch, "decision": cmd_decision,
+                "finish": cmd_finish, "worker": cmd_worker, "worker-launch": None, "decision": cmd_decision,
                 "resource": cmd_resource, "waive": cmd_waive, "block": cmd_block, "pause": cmd_pause, "resume": cmd_resume,
                 "invalidate": cmd_invalidate, "deliver": cmd_deliver}
 
@@ -648,16 +713,19 @@ def execute(args):
         return ctx["run"]  # Lock-free read of atomically replaced state.
     if args.command == "absent":
         return cmd_absent(ctx, args)
+    if args.command == "settings" and not (state / "profile.json").exists():
+        return cmd_settings(ctx, args)  # Personal defaults need no project (and leave no lock behind).
     if args.command in RUN_COMMANDS:
         load_run(state, args.run)  # Validate the ID before using it as a path.
         lock_root = state / "runs" / args.run
+        if args.command == "worker-launch":
+            validate_profile(read_json(state / "profile.json"))
+            return worker_launch(ctx, args, lock_root)
     else:
         lock_root = state / "baseline" if args.command == "baseline" else state
     with locked(lock_root):
         if args.command == "init":
             return cmd_init(ctx, args)
-        if args.command == "settings" and not (state / "profile.json").exists():
-            return cmd_settings(ctx, args)  # Personal defaults need no project profile.
         ctx["profile"] = validate_profile(read_json(state / "profile.json"))
         if args.command in PROJECT_COMMANDS:
             return PROJECT_COMMANDS[args.command](ctx, args)
@@ -671,6 +739,12 @@ def execute(args):
             return result["__return__"]
         save_run(ctx["directory"], ctx["run"])
         return result if result is not None else ctx["run"]
+
+
+def host_name(value):
+    if not re.fullmatch(r"[a-z][a-z0-9_-]*", value):
+        raise argparse.ArgumentTypeError("host names are lowercase words, e.g. claude, codex, copilot")
+    return value
 
 
 def parser():
@@ -704,7 +778,7 @@ def parser():
     start.add_argument("--criterion", action="append", help='Repeatable: "TEXT" or "ID: TEXT"')
     start.add_argument("--workspace")
     start.add_argument("--max-rounds", type=int)
-    start.add_argument("--author-host", choices=HOSTS, help="Host the author runs in; selects the reviewer via routing")
+    start.add_argument("--author-host", type=host_name, help="Harness the author runs in (claude, codex, copilot, cursor, ...); selects the reviewer via routing")
     start.add_argument("--unattended", action="store_true")
     for name in RUN_COMMANDS:
         command = sub.add_parser(name)

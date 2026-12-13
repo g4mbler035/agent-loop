@@ -31,14 +31,18 @@ class WindowsShimTests(Project):
 
 
 FAKE_CLI = r'''
-import json, os, sys
+import json, os, subprocess, sys, time
 from pathlib import Path
 sys.stdin.read()
 Path("evaluator-scratch.txt").write_text("experiment")
 touch = os.environ.get("LOOP_FAKE_TOUCH")
 if touch:
     Path(touch).write_text("tampered")
-print(json.dumps({"session_id": "fake-" + os.urandom(4).hex(), "result": os.getcwd(),
+if os.environ.get("LOOP_FAKE_BRANCH"):
+    subprocess.run(["git", "branch", "evaluator-made"], check=True)
+time.sleep(float(os.environ.get("LOOP_FAKE_SLEEP", "0")))
+seen = {"cwd": os.getcwd(), "marker": Path("setup-marker").exists(), "env": Path(".env").exists(), "argv": sys.argv[1:]}
+print(json.dumps({"session_id": "fake-" + os.urandom(4).hex(), "result": json.dumps(seen),
                   "modelUsage": {"small-model": {"outputTokens": 10}, "main-model": {"outputTokens": 900}}}))
 '''
 
@@ -69,8 +73,8 @@ class EvaluatorSandboxTests(Project):
         with mock.patch.dict(os.environ, self.fake_claude()):
             state = self.call("worker-launch", "--run", run["id"], "--role", "review", "--prompt", prompt)
         worker = next(w for w in state["workers"].values() if w["role"] == "review")
-        self.assertEqual((worker["host"], worker["access"], worker["model"]), ("claude", "scratch", "main-model"))
-        scratch = Path(Path(worker["result"]).read_text())
+        self.assertEqual((worker["host"], worker["access"], worker["model"]), ("claude", "review", "main-model"))
+        scratch = Path(json.loads(Path(worker["result"]).read_text())["cwd"])
         self.assertNotEqual(scratch.resolve(), self.root.resolve())
         self.assertFalse(scratch.exists())
         self.assertFalse((self.root / "evaluator-scratch.txt").exists())
@@ -93,7 +97,7 @@ class EvaluatorSandboxTests(Project):
 
     def test_claude_evaluator_allowlist(self):
         from loop_workers import launch_argv
-        argv = launch_argv("claude", Path("."), Path("."), None, "scratch", [], commands=[["npm", "test"]])
+        argv = launch_argv("claude", Path("."), Path("."), None, "review", [], commands=[["npm", "test"]])
         allowed = argv[argv.index("--allowedTools") + 1:argv.index("--disallowedTools")]
         denied = argv[argv.index("--disallowedTools") + 1:]
         self.assertEqual(argv[argv.index("--permission-mode") + 1], "dontAsk")
@@ -102,7 +106,7 @@ class EvaluatorSandboxTests(Project):
         self.assertIn("Bash(git push:*)", denied)
         self.assertIn("Edit", denied)
         read = launch_argv("claude", Path("."), Path("."), None, "read", [])
-        self.assertNotIn("Bash(git checkout:*)", read)
+        self.assertNotIn("Bash(git apply:*)", read)
 
 
 class CleanupVerificationTests(Project):
@@ -189,3 +193,88 @@ class InstalledPathTests(Project):
         outside = Path(self.temp.name) / "elsewhere.json"
         outside.write_text("[]")
         self.call("start", "--mode", "design", "--brief-text", "b", "--criteria", outside, code=2)
+
+
+class LaunchedEvaluatorTests(EvaluatorSandboxTests):
+    def prompt(self):
+        prompt = self.root / ".loop/prompt.md"
+        prompt.write_text("evaluate")
+        return prompt
+
+    def evaluation(self, **fields):
+        path = self.root / ".loop/profile.json"
+        profile = json.loads(path.read_text())
+        profile["evaluation"] = fields
+        path.write_text(json.dumps(profile))
+
+    def test_scratch_gets_copied_files_and_setup(self):
+        (self.root / ".gitignore").write_text(".env\n")
+        self.git("add", ".gitignore")
+        self.git("commit", "-m", "ignore env")
+        (self.root / ".env").write_text("TOKEN=test")
+        run = self.submitted()
+        self.evaluation(scratch_copy=[".env"], scratch_setup=[[sys.executable, "-c", "open('setup-marker', 'w')"]])
+        # Profile is snapshotted at start, so start a fresh run on the same commit.
+        run = self.call("start", "--mode", "implementation", "--brief-text", "x", "--criterion", "y", "--author-host", "codex")
+        self.call("submit", "--run", run["id"])
+        with mock.patch.dict(os.environ, self.fake_claude()):
+            state = self.call("worker-launch", "--run", run["id"], "--role", "review", "--prompt", self.prompt())
+        worker = next(w for w in state["workers"].values() if w["role"] == "review")
+        seen = json.loads(Path(worker["result"]).read_text())
+        self.assertTrue(seen["marker"] and seen["env"], seen)
+
+    def test_ref_changes_are_rejected(self):
+        run = self.submitted()
+        with mock.patch.dict(os.environ, {**self.fake_claude(), "LOOP_FAKE_BRANCH": "1"}):
+            error = self.call("worker-launch", "--run", run["id"], "--role", "review", "--prompt", self.prompt(), code=2)
+        self.assertIn("refs", error["error"])
+
+    def test_acceptance_launch_needs_profile_commands(self):
+        self.init()
+        self.evaluation(acceptance_launch=True, acceptance_commands=[["docker", "compose", "up"]], acceptance_network=True)
+        run = self.call("start", "--mode", "implementation", "--brief-text", "x", "--criterion", "y", "--author-host", "codex")
+        self.call("submit", "--run", run["id"])
+        with mock.patch.dict(os.environ, self.fake_claude()):
+            state = self.call("worker-launch", "--run", run["id"], "--role", "acceptance", "--prompt", self.prompt())
+        worker = next(w for w in state["workers"].values() if w["role"] == "acceptance")
+        argv = json.loads(Path(worker["result"]).read_text())["argv"]
+        self.assertIn("Bash(docker compose up:*)", argv)
+        self.assertTrue(any("loopctl.py:*)" in a for a in argv))
+
+    def test_acceptance_launch_refused_without_profile(self):
+        run = self.submitted()
+        error = self.call("worker-launch", "--run", run["id"], "--role", "acceptance", "--prompt", self.prompt(), code=2)
+        self.assertIn("native subagent", error["error"])
+
+    def test_codex_acceptance_gets_registry_and_network(self):
+        from loop_workers import launch_argv
+        argv = launch_argv("codex", Path("w"), Path("d"), None, "acceptance", [], write_dirs=["/state"], network=True)
+        self.assertIn("--add-dir", argv)
+        self.assertIn("sandbox_workspace_write.network_access=true", argv)
+
+    def test_reviewer_and_checker_launch_in_parallel(self):
+        self.init()
+        self.evaluation(acceptance_launch=True, acceptance_commands=[["curl"]])
+        run = self.call("start", "--mode", "implementation", "--brief-text", "x", "--criterion", "y", "--author-host", "codex")
+        self.call("submit", "--run", run["id"])
+        env = {**os.environ, **self.fake_claude(), "LOOP_FAKE_SLEEP": "1.5"}
+        processes = [subprocess.Popen([sys.executable, str(CLI), "--project", str(self.root), "worker-launch", "--run", run["id"], "--role", role, "--prompt", str(self.prompt())],
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env) for role in ("review", "acceptance")]
+        outputs = [p.communicate(timeout=60) for p in processes]
+        self.assertEqual([p.returncode for p in processes], [0, 0], outputs)
+        roles = sorted(w["role"] for w in self.call("status", "--run", run["id"])["workers"].values())
+        self.assertEqual(roles, ["acceptance", "review"])
+
+
+class SmallFixTests(Project):
+    def test_settings_outside_a_project_leaves_no_files(self):
+        self.call("settings", "--init")
+        self.assertFalse((self.root / ".loop").exists())
+
+    def test_any_author_harness_name_is_accepted(self):
+        self.init()
+        run = self.call("start", "--mode", "implementation", "--brief-text", "x", "--criterion", "y", "--author-host", "copilot")
+        self.assertEqual(run["author_host"], "copilot")
+        bad = subprocess.run([sys.executable, str(CLI), "--project", str(self.root), "start", "--mode", "implementation", "--brief-text", "x", "--criterion", "y", "--author-host", "Bad Name"], capture_output=True, text=True)
+        self.assertEqual(bad.returncode, 2)
+        self.assertIn("lowercase", bad.stderr)

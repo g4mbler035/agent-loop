@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 
 from loop_platform import file_lock
 
@@ -73,12 +74,18 @@ def inside(path, root):
 
 
 @contextmanager
-def locked(directory):
-    manager = file_lock(Path(directory) / ".lock")
-    try:
-        manager.__enter__()
-    except OSError as exc:
-        raise LoopError(f"Resource busy: {directory}. Retry after the owning command finishes") from exc
+def locked(directory, wait=0.0):
+    """Exclusive lock; retries for up to `wait` seconds before failing fast."""
+    deadline = time.monotonic() + wait
+    while True:
+        manager = file_lock(Path(directory) / ".lock")
+        try:
+            manager.__enter__()
+            break
+        except OSError as exc:
+            if time.monotonic() >= deadline:
+                raise LoopError(f"Resource busy: {directory}. Retry after the owning command finishes") from exc
+            time.sleep(0.1)
     try:
         yield
     finally:

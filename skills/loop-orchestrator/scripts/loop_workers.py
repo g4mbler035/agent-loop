@@ -11,13 +11,20 @@ from loop_platform import process_options, resolve_argv, terminate_tree
 
 HOSTS = ("native", "codex", "claude", "t3")
 LAUNCHABLE = ("codex", "claude")
-ACCESS = ("author", "scratch", "read")
+ACCESS = ("author", "review", "acceptance", "read")
 CLAUDE_READ_TOOLS = ["Read", "Grep", "Glob", "WebSearch", "WebFetch"]
 # Read-only Git, allowed for every evaluator.
 CLAUDE_GIT_READ = ["Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)", "Bash(git status:*)", "Bash(git grep:*)", "Bash(git blame:*)"]
-# Local experiments, allowed only inside a disposable scratch worktree.
-CLAUDE_GIT_SCRATCH = ["Bash(git checkout:*)", "Bash(git stash:*)", "Bash(git apply:*)", "Bash(git revert --no-commit:*)"]
-CLAUDE_DENY = ["Edit", "Write", "NotebookEdit", "Bash(git commit:*)", "Bash(git push:*)", "Bash(git remote:*)", "Bash(gh:*)", "Bash(rm:*)"]
+# Working-tree-only experiments inside the scratch worktree. Nothing here
+# writes refs: no stash, no checkout (which can create branches).
+CLAUDE_GIT_SCRATCH = ["Bash(git apply:*)", "Bash(git revert --no-commit:*)", "Bash(git restore:*)"]
+CLAUDE_DENY = ["Edit", "Write", "NotebookEdit", "Bash(git commit:*)", "Bash(git push:*)", "Bash(git remote:*)",
+               "Bash(git stash:*)", "Bash(git checkout:*)", "Bash(git branch:*)", "Bash(git tag:*)", "Bash(git reset:*)",
+               "Bash(gh:*)", "Bash(rm:*)"]
+
+
+def bash_prefix(argv):
+    return f"Bash({' '.join(argv)}:*)"
 
 
 def parse_receipt(host, text):
@@ -54,20 +61,26 @@ def parse_receipt(host, text):
     return {"session_id": identifier, "model": model}
 
 
-def launch_argv(host, workspace, destination, model, access, extra_args, commands=(), read_dirs=()):
+def launch_argv(host, workspace, destination, model, access, extra_args, commands=(), read_dirs=(), write_dirs=(), network=False):
     """Command line for a worker. `access`:
     - author: writes the candidate in its workspace;
-    - scratch: evaluator in a disposable worktree of the candidate commit; may
-      run the project's commands and local Git experiments there, never commit
-      or push;
-    - read: evaluator of a non-code artifact; reads and searches only."""
+    - review: code reviewer in a disposable worktree of the candidate; runs the
+      project's checks and working-tree Git experiments, never writes refs;
+    - acceptance: like review, plus the profile's acceptance commands, the
+      helper itself (to register and clean resources), and optional network;
+    - read: evaluator of a non-code artifact; reads and searches only.
+    `commands` are argv prefixes the evaluator may run (Claude allowlist)."""
     if access not in ACCESS:
         raise ValueError("Unknown worker access")
     if host == "codex":
-        # workspace-write confines writes to -C and blocks network by default.
+        # workspace-write confines writes to -C (plus --add-dir) and blocks network unless enabled.
         sandbox = "read-only" if access == "read" else "workspace-write"
         argv = ["codex", "exec", "--json", "--ephemeral", "--color", "never", "--skip-git-repo-check",
                 "--sandbox", sandbox, "-C", str(workspace), "-o", str(destination / "result.txt")]
+        for directory in write_dirs:
+            argv += ["--add-dir", str(directory)]
+        if network and sandbox == "workspace-write":
+            argv += ["-c", "sandbox_workspace_write.network_access=true"]
         if model:
             argv += ["--model", model]
         return argv + list(extra_args) + ["-"]
@@ -78,10 +91,10 @@ def launch_argv(host, workspace, destination, model, access, extra_args, command
         else:
             # dontAsk denies every tool call not on the allowlist.
             allowed = CLAUDE_READ_TOOLS + CLAUDE_GIT_READ
-            if access == "scratch":
-                allowed += CLAUDE_GIT_SCRATCH + [f"Bash({' '.join(c)}:*)" for c in commands]
+            if access in ("review", "acceptance"):
+                allowed += CLAUDE_GIT_SCRATCH + [bash_prefix(c) for c in commands]
             argv += ["--permission-mode", "dontAsk", "--allowedTools", *allowed, "--disallowedTools", *CLAUDE_DENY]
-        for directory in read_dirs:
+        for directory in list(read_dirs) + list(write_dirs):
             argv += ["--add-dir", str(directory)]
         if model:
             argv += ["--model", model]
@@ -89,13 +102,13 @@ def launch_argv(host, workspace, destination, model, access, extra_args, command
     raise ValueError(f"{host} workers cannot be launched by the helper; register their receipt instead")
 
 
-def launch(host, workspace, prompt, destination, model=None, access="read", timeout=900, extra_args=(), commands=(), read_dirs=()):
+def launch(host, workspace, prompt, destination, model=None, access="read", timeout=900, extra_args=(), commands=(), read_dirs=(), write_dirs=(), network=False):
     if type(timeout) is not int or not 1 <= timeout <= 86400:
         raise ValueError("Worker timeout must be 1..86400 seconds")
     if not shutil.which(host):
         raise ValueError(f"{host} CLI is not installed or not on PATH")
-    destination.mkdir(parents=True, exist_ok=False)
-    argv = launch_argv(host, workspace, destination, model, access, extra_args, commands, read_dirs)
+    destination.mkdir(parents=True, exist_ok=True)
+    argv = launch_argv(host, workspace, destination, model, access, extra_args, commands, read_dirs, write_dirs, network)
     output = destination / ("events.jsonl" if host == "codex" else "result.json")
     with output.open("wb") as stdout, (destination / "stderr.log").open("wb") as stderr:
         process = subprocess.Popen(resolve_argv(argv), cwd=str(workspace), stdin=subprocess.PIPE, stdout=stdout, stderr=stderr, **process_options())
