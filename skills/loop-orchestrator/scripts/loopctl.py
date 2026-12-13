@@ -457,20 +457,26 @@ def execute(args):
                     write_json(directory / "cleanup" / name / "result.json", result)
                     resource["status"] = "cleaned" if result["status"] == "pass" else "cleanup_failed"
                     resource["verified_at"] = now()
+        elif args.command == "block":
+            if run["status"] != "active":
+                raise LoopError("Only an active run can be marked blocked")
+            run.setdefault("blocks", []).append({"reason": args.reason, "at": now()})
+            run["status"] = "blocked"
         elif args.command == "pause":
             if run["status"] not in ("active", "ready"):
                 raise LoopError("Only active or ready runs can be paused")
+            run["paused_status"] = run["status"]
             run["status"] = "paused"
         elif args.command == "resume":
             if run["status"] not in ("paused", "blocked", "exhausted"):
                 raise LoopError("Run is not paused, blocked, or exhausted")
             if args.extra_rounds < 0 or run["max_rounds"] + args.extra_rounds > 100:
                 raise LoopError("Invalid extra round budget")
-            if run["round"] >= run["max_rounds"] and not args.extra_rounds:
+            if run["status"] == "exhausted" and not args.extra_rounds:
                 raise LoopError("Budget exhausted; explicit extra rounds are required")
             run["max_rounds"] += args.extra_rounds
             run.setdefault("resumptions", []).append({"reason": args.reason, "extra_rounds": args.extra_rounds, "at": now()})
-            run.update(status="active", phase="needs_work")
+            run["status"] = run.pop("paused_status", "active") if run["status"] == "paused" else "active"
         elif args.command == "invalidate":
             if run["status"] not in ("active", "ready") or not run["round"]:
                 raise LoopError("Only an active/ready candidate can be invalidated")
@@ -600,7 +606,7 @@ def parser():
     start.add_argument("--workspace")
     start.add_argument("--max-rounds", type=int)
     start.add_argument("--unattended", action="store_true")
-    for name in ("status", "round", "check", "review", "finish", "pause", "resume", "deliver", "invalidate", "worker", "worker-launch", "decision", "resource"):
+    for name in ("status", "round", "check", "review", "finish", "pause", "resume", "deliver", "invalidate", "worker", "worker-launch", "decision", "resource", "block"):
         command = sub.add_parser(name)
         command.add_argument("--run", required=True)
         if name == "round":
@@ -615,7 +621,7 @@ def parser():
         elif name == "deliver":
             command.add_argument("--reference", required=True)
             command.add_argument("--pr-receipt")
-        elif name == "invalidate":
+        elif name in ("invalidate", "block"):
             command.add_argument("--reason", required=True)
         elif name in ("worker", "worker-launch"):
             command.add_argument("--role", choices=("author", "acceptance", "review"), required=True)
