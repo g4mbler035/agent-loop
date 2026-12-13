@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 
@@ -32,6 +33,20 @@ def file_lock(path):
                 msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
             else:
                 fcntl.flock(stream, fcntl.LOCK_UN)
+
+
+def resolve_argv(argv):
+    """Find argv[0] on PATH the way a shell would.
+
+    On Windows, CreateProcess only finds `.exe` by bare name; `npm`, `npx`,
+    `pnpm`, and npm-installed `claude` are `.cmd` shims that need their full
+    path. `shutil.which` honours PATHEXT, so it returns `npm.CMD`. A name with a
+    path separator is left alone (resolved against cwd by the OS)."""
+    program = argv[0]
+    if os.sep in program or (os.altsep and os.altsep in program):
+        return list(argv)
+    found = shutil.which(program)
+    return [found, *argv[1:]] if found else list(argv)
 
 
 def process_options():

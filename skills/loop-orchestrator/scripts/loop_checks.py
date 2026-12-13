@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 from loop_core import LoopError, digest, inside, locked, now
-from loop_platform import process_options, terminate_tree
+from loop_platform import process_options, resolve_argv, terminate_tree
 from loop_schema import validate_profile
 
 ABSENCE_KINDS = ("path", "docker-container", "docker-volume", "docker-network")
@@ -41,7 +41,7 @@ def run_checks(profile, workspace, destination, state=None):
                     stack.enter_context(locked(state / "locks" / name))
             stream = stack.enter_context(log.open("wb"))
             try:
-                process = subprocess.Popen(check["argv"], cwd=cwd, stdout=stream, stderr=subprocess.STDOUT, **process_options())
+                process = subprocess.Popen(resolve_argv(check["argv"]), cwd=cwd, stdout=stream, stderr=subprocess.STDOUT, **process_options())
                 try:
                     code = process.wait(timeout=check.get("timeout_seconds", 300))
                     outcome.update(status="pass" if code == 0 else "fail", exit_code=code)

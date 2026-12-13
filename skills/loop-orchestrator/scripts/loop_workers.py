@@ -7,7 +7,7 @@ import json
 import shutil
 import subprocess
 
-from loop_platform import process_options, terminate_tree
+from loop_platform import process_options, resolve_argv, terminate_tree
 
 HOSTS = ("native", "codex", "claude", "t3")
 LAUNCHABLE = ("codex", "claude")
@@ -73,7 +73,7 @@ def launch(host, workspace, prompt, destination, model=None, writable=False, tim
     argv = launch_argv(host, workspace, destination, model, writable, extra_args)
     output = destination / ("events.jsonl" if host == "codex" else "result.json")
     with output.open("wb") as stdout, (destination / "stderr.log").open("wb") as stderr:
-        process = subprocess.Popen(argv, cwd=str(workspace), stdin=subprocess.PIPE, stdout=stdout, stderr=stderr, **process_options())
+        process = subprocess.Popen(resolve_argv(argv), cwd=str(workspace), stdin=subprocess.PIPE, stdout=stdout, stderr=stderr, **process_options())
         try:
             process.communicate(prompt.encode(), timeout=timeout)
         except (subprocess.TimeoutExpired, KeyboardInterrupt):
