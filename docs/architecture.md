@@ -1,38 +1,43 @@
 # Architecture
 
-The skill is the orchestration owner. The helper provides durable local state and executable invariants; it does not become a scheduler or a second agent framework. An optional Codex CLI adapter captures real worker output and session identity. Other hosts use native delegation and imported receipts.
+The skills own the workflow; the helper owns state and the rules that can be checked mechanically. The helper never calls a model on its own initiative and is not a scheduler.
 
-## Boundaries
+## Components
 
 | Component | Responsibility |
 |---|---|
-| Entry skills | Domain workflow and success criteria |
-| Orchestration skill | Delegation, questions, decisions, revisions, external delivery |
-| Role references | Builder, observed acceptance, domain-specific review |
-| `loopctl.py` | Run state, frozen candidates, checks, evidence, completion diagnostics |
-| `loop_platform.py` | Portable locks and owned-process termination |
-| `loop_workers.py` | Host receipts and optional Codex subprocess launch |
-| `loop_tasks.py` | Local task normalization and dependency DAG validation |
-| Installer | Manifest ownership, two-host transactions, migration, recovery |
+| Entry skills (`loop-setup`, `-design`, `-run`, `-research`, `-learn`) | Mode-specific steps, roles, delivery |
+| `loop-orchestrator/SKILL.md` | The shared cycle: prepare, start, author, submit, evaluate, decide, deliver |
+| `references/roles/` | Builder, acceptance checker, reviewer (one file, a lens per mode) |
+| `references/` | Runtime tables, workers, tasks, resources — read on demand |
+| `templates/` | A valid instance of every file and JSON shape; `init` copies from here |
+| `scripts/loopctl.py` | CLI and one handler per command |
+| `scripts/loop_core.py` | Versions, atomic JSON, Git, locks, settings precedence |
+| `scripts/loop_schema.py` | Profile, criteria, report, and delivery-receipt validation |
+| `scripts/loop_checks.py` | Gate execution, resource absence checks |
+| `scripts/loop_workers.py` | Host receipts, Codex/Claude launch, reviewer routing |
+| `scripts/loop_tasks.py` | Task normalization, multi-repo plan validation |
+| `scripts/loop_platform.py` | Portable file locks and process-tree termination |
+| `scripts/install.py` | Two-host transactional install, repair, uninstall |
 
-Six skill directories are siblings in both hosts. Internal roles are references rather than discoverable skills. Installation preserves unrelated packages and retains backups on update/repair/removal.
+Reading depth from an entry skill: entry → orchestrator or a role file. References are one hop further and needed only on their branch (several repos, containers, launching CLIs).
 
-## State and concurrency
+## State
 
-The canonical project owns `.loop`, even when candidates live in worktrees. Structured settings have one authority, `profile.json`; prose context and execution recipes supplement it. Brief/profile snapshots bind a run's criteria and checks. Mid-run edits cannot silently weaken that run's checks.
+The canonical project owns `.loop/`, even for candidates in worktrees. `profile.json` is the single source of settings. `start` snapshots profile and brief so a run's checks cannot be weakened mid-run. A round binds one exact commit or artifact hash; every report quotes it; a changed candidate is a new round. Missing evidence waits in the same round; findings cost a round.
 
-State mutation locks belong to runs. Short setup/start operations use a project lock; baseline has its own lock. Workspace and named-resource locks protect conflicting subprocess execution without blocking all other runs. Atomically replaced state supports lock-free status reads. These cooperative locks do not constrain unrelated host-agent file edits.
+Locks: one per run for state, one per workspace and per named resource for gates, one for project setup. Separate worktrees evaluate concurrently. `status` reads atomically replaced state without locking.
 
-A round binds an exact clean commit or artifact hash. Immutable reports separate behavioral acceptance from code-review judgment. Missing evidence waits in the same round; findings cause revision; exhausted budgets preserve unresolved work. Changing the candidate requires fresh evidence. The [runtime contract](../skills/loop-orchestrator/references/runtime.md) owns transition and configuration details.
+`VERSION` and `STATE_FORMAT` are separate so releases do not strand running work.
 
 ## Decisions
 
-- Skills provide portability across Claude, Codex, and hosts such as T3; provider adapters expose their real limitations rather than pretending tools are interchangeable.
-- Worker receipts improve traceability without claiming authenticated identity. Requested and observed models are distinct; strict model diversity requires observed metadata.
-- Per-repo runs keep checks and private knowledge local. A parent dependency plan coordinates multi-repo features; a same-repo PR stack is a separate delivery concern.
-- Agentic product evaluation is independent of runtime choice. eve is assessed during project setup, not imposed on ordinary projects.
-- Partial PRs remain drafts; accepted implementations become ready only after all required evidence and cleanup. No automatic merge.
+- **Skills over a framework.** Claude Code and Codex already run agents; the package adds procedure and evidence. eve is assessed per project for agentic products, not used as the loop runtime.
+- **Receipts optional.** Native subagents have no verifiable identity, so requiring receipts added work without proof. Distinct reviewer IDs per role and round are checked regardless; host/model diversity is enforced only when the user opts in and workers are registered.
+- **Cross-harness review by routing.** The default reviewer runs on the other harness (Claude ↔ Codex), because a different model family catches different mistakes. The routing table is data, so other hosts can be added without code.
+- **Ready PRs only when accepted.** Draft until gates, acceptance, review, and cleanup pass at one commit; never auto-merge. Non-GitHub forges use a generic receipt; repos without a forge deliver a branch.
+- **Per-repo runs.** Multi-repo work is a plan of per-repo runs plus one cross-repo acceptance check, kept by the coordinator.
 
-## Validation boundaries
+## Validation boundary
 
-Automated tests validate local mechanics with real filesystem/Git/process operations and synthetic reports. Behavioral exercises use real independent workers and inspect their produced artifacts; their bounded outcomes do not establish general reviewer accuracy, research completeness, or production readiness. Unexercised host/provider combinations and external integrations must be labeled accordingly.
+Automated tests exercise real filesystem, Git, and process behavior with synthetic reports. They establish that the bookkeeping is right, not that reviewers are good. Live pilots (`docs/pilots/`) are the evidence for behavior, each bounded to what it exercised.

@@ -1,0 +1,19 @@
+{
+  "reviewer_id": "session id of the reviewer",
+  "artifact_digest": "digest returned by submit",
+  "verdict": "revise",
+  "criteria": [
+    {"id": "AC-1", "status": "fail", "evidence": ["Specific passage, observation, or check result"]},
+    {"id": "AC-2", "status": "not_checked", "evidence": ["Why it could not be checked"]}
+  ],
+  "findings": [
+    {
+      "id": "R-1",
+      "severity": "blocking",
+      "question": "What would make this conclusion false?",
+      "evidence": "What the reviewer saw.",
+      "requested_change": "What the author should do.",
+      "resolution_condition": "How the next reviewer will know it is resolved."
+    }
+  ]
+}

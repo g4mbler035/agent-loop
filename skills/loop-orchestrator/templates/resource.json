@@ -1,0 +1,1 @@
+{"name": "loop-RUN_ID-db", "cleanup": ["docker", "rm", "-f", "loop-RUN_ID-db"], "verify_absent": "docker-container"}

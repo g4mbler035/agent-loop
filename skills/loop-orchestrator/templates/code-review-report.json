@@ -1,0 +1,11 @@
+{
+  "reviewer_id": "session id of the reviewer",
+  "artifact_digest": "commit returned by submit",
+  "verdict": "pass",
+  "rubric": [
+    {"id": "correctness", "status": "pass", "evidence": ["Read diff and callers; error paths checked"]},
+    {"id": "architecture", "status": "pass", "evidence": ["Follows ADR-0003 layering"]},
+    {"id": "test_quality", "status": "pass", "evidence": ["Reverted the fix locally; new test fails"]}
+  ],
+  "findings": []
+}

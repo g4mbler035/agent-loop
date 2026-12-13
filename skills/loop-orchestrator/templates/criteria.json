@@ -1,0 +1,4 @@
+[
+  {"id": "AC-1", "description": "Observable behavior or property the result must have.", "required": true},
+  {"id": "AC-2", "description": "Optional quality the reviewer may report as not checked.", "required": false}
+]

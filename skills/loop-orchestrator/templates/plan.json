@@ -1,0 +1,4 @@
+{"tasks": [
+  {"id": "api", "project": "../api-repo", "brief": ".loop/features/invitations-api", "contract": "contracts/invitations.md", "depends_on": [], "status": "pending", "run": null, "pr": null},
+  {"id": "ui", "project": ".", "brief": ".loop/features/invitations-ui", "contract": "contracts/invitations.md", "depends_on": ["api"], "status": "pending", "run": null, "pr": null}
+]}

@@ -100,4 +100,4 @@ class InstallerTests(unittest.TestCase):
             for name in retired:
                 self.assertFalse((target / name).exists())
                 self.assertEqual((Path(backup) / name / "SKILL.md").read_text(), "Old managed reviewer instructions")
-            self.assertTrue((target / "loop-orchestrator/references/roles/review-implementation.md").is_file())
+            self.assertTrue((target / "loop-orchestrator/references/roles/reviewer.md").is_file())

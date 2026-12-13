@@ -22,6 +22,11 @@ def validate():
             policy = (directory / "agents/openai.yaml").read_text(encoding="utf-8")
             if "allow_implicit_invocation: false" not in policy or "disable-model-invocation: true" not in front[1]:
                 errors.append(f"{path}: explicit invocation policy missing")
+        body = front[2] if len(front) == 3 else ""
+        if directory.name != "loop-orchestrator" and len(re.findall(r"^\d+\. \*\*", body, re.M)) < 3:
+            errors.append(f"{path}: entry skills use numbered steps")
+        if len(re.findall(r"^\d+\. \*\*", body, re.M)) > body.count("Done when:"):
+            errors.append(f"{path}: every step needs a 'Done when:' line")
         for document in directory.rglob("*.md"):
             for link in re.findall(r"\]\(([^)]+)\)", document.read_text(encoding="utf-8")):
                 if "://" not in link and not link.startswith("#"):

@@ -1,15 +1,26 @@
 ---
 name: loop-design
-description: Collaboratively clarify a feature or system, examine tradeoffs, and produce accepted requirements, ADRs, and appropriate architecture views. Invoke explicitly; implementation starts separately.
+description: Work with the user to clarify a feature or system, compare tradeoffs, and produce requirements, ADRs, architecture views, and implementation criteria. Invoke explicitly; implementation starts separately with loop-run.
 disable-model-invocation: true
 ---
 
-Work with the user before building. Read the current project profile, relevant existing architecture/ADRs, and their starting materials. Ask focused questions only where a decision is missing; research facts yourself. Explain alternatives, consequences, and your recommendation. A user's request for clarification is not agreement.
+Design mode of the [orchestrator cycle](../loop-orchestrator/SKILL.md); read it first. The user's decisions are authoritative; you research facts yourself and bring the user only decisions. Example: `examples/design/` in the agent-loop repo.
 
-Use `grill-me`/`grilling` if installed and explicitly requested; otherwise follow this interview procedure directly. Group independent questions into small rounds; defer questions that depend on unanswered decisions. Track accepted decisions, assumptions, and unresolved questions distinctly. Do not force a full architectural process onto a tiny change.
+1. **Ground.** Read the profile, `profile.md`, existing architecture, ADRs, glossary, and the user's materials.
+   Done when: you can state the current system boundary and which existing decisions constrain this one.
+2. **Interview.** Ask in small rounds, grouping independent questions and holding back those that depend on open answers (the `grilling` skill, if installed, when the user asks for a grilling). For each decision: options, consequences, your recommendation. A request for explanation is not agreement. Scale the process to the change: a tiny change needs a few decisions, not a full architecture.
+   Done when: every consequential decision is `accepted` by the user, or recorded as an open question.
+3. **Write the bundle** in `.loop/features/NAME/` (or the task's location):
+   - `brief.md` (`templates/brief.md`): goal, scope, non-goals, decisions table with owner and status, open questions.
+   - `criteria.json` (`templates/criteria.json`): implementation acceptance criteria, each observable, each traceable to a requirement. This is what `loop-run --feature` starts from.
+   - ADRs in the project's ADR folder and format, status `proposed` until the user accepts.
+   - Architecture at the useful levels: context and container (deployables, data stores) first; components only where they clarify a decision.
+   - Implementation outline: small steps tied to criteria.
 
-Produce a feature/design bundle in the task-selected location (default `.loop/features/NAME/`): requirements, non-goals, identifiable acceptance criteria, alternatives, selected decisions and consequences, relevant ADR links, and an implementation outline. Include architecture at useful levels: context and deployable/data-store boundaries first, components where they clarify decisions; code-level diagrams only when useful. Keep shared vocabulary consistent with the project's domain documents.
+   Done when: every requirement maps to a criterion and every decision to an ADR or the brief's table.
+4. **Review.** `start --mode design --brief .loop/features/NAME/brief.md --criteria DESIGN_CRITERIA` (design-quality criteria, e.g. `examples/design/criteria.json`), `submit --artifact .loop/features/NAME`, then the [reviewer](../loop-orchestrator/references/roles/reviewer.md) (design lens), `finish`. Findings that need a user decision go back to step 2; the rest you fix in step 3.
+   Done when: `finish` returns `ready`, `blocked`, or `exhausted`.
+5. **Hand off.** Tell the user which ADRs are accepted, which are proposed, the open questions, and the command to implement: `loop-run` with `--feature .loop/features/NAME`. Record `deliver --reference .loop/features/NAME`.
+   Done when: the user has that summary. Implementation, issues, and PRs start only when a task asks for them.
 
-Read the [orchestration skill](../loop-orchestrator/SKILL.md) and commission [the design reviewer](../loop-orchestrator/references/roles/review-design.md) to independently challenge the candidate design. The designer may be a worker, but the user's decisions remain authoritative. Findings feed another clarification/revision round; a material decision returns to the user. In unattended design work produce proposals and open questions; do not manufacture acceptance.
-
-A reviewed design is not automatically user-accepted. Record consequential ADRs as proposed until the user accepts them. Completion criteria should include the necessary explicit decisions. Stop at a versioned design package with statuses clear. Do not trigger implementation, publish issues, or create PRs unless the task asks for those actions.
+Unattended design produces proposals and open questions; acceptance comes only from the user.
