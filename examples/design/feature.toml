@@ -1,0 +1,21 @@
+# Example feature settings
+
+[[criteria]]
+id = "AC-1"
+description = "Requirements and non-goals are explicit and each maps to at least one acceptance criterion for implementation."
+required = true
+
+[[criteria]]
+id = "AC-2"
+description = "At least two alternatives for sync/conflict handling are compared with consequences."
+required = true
+
+[[criteria]]
+id = "AC-3"
+description = "Every consequential choice has an ADR whose status (proposed/accepted) matches what the user decided."
+required = true
+
+[[criteria]]
+id = "AC-4"
+description = "The bundle includes criteria.json that loop-run can start from."
+required = true

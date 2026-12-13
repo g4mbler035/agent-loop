@@ -1,0 +1,7 @@
+# Feature settings. Overrides the project config for this feature only.
+max_rounds = 3   # proposed by loop-design by risk
+
+[[criteria]]
+id = "AC-1"
+description = "An observable outcome a stranger could judge pass/fail."
+required = true

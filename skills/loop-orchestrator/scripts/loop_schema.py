@@ -5,6 +5,7 @@ keep the two in agreement.
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import re
 
@@ -48,6 +49,13 @@ def validate_profile(profile):
         cwd = check.get("cwd", ".")
         if not isinstance(cwd, str) or Path(cwd).is_absolute():
             raise LoopError(f"{name}: cwd must be a relative path")
+        for flag in ("created_by_run", "changed_only"):
+            if not isinstance(check.get(flag, False), bool):
+                raise LoopError(f"{name}: {flag} must be boolean")
+        if check.get("changed_only") and check["kind"] != "lint":
+            raise LoopError(f"{name}: changed_only is allowed only for lint checks; a unit or type check on changed files misses breakage elsewhere")
+        if check.get("changed_only") and "{files}" not in argv:
+            raise LoopError(f"{name}: changed_only needs {{files}} in argv")
         resources = check.get("resources", [])
         if not isinstance(resources, list) or not all(isinstance(r, str) and re.fullmatch(SAFE_ID, r) for r in resources):
             raise LoopError(f"{name}: resources must contain safe lock names")
@@ -64,6 +72,8 @@ def validate_profile(profile):
         raise LoopError("agentic must be an object")
     if profile.get("agentic", {}).get("enabled") and not policy["agent_eval"]["required"]:
         raise LoopError("Agentic projects must require agent_eval checks")
+    if not isinstance(profile.get("base_branch", ""), str):
+        raise LoopError("base_branch must be a branch name")
     validate_evaluation(profile.get("evaluation", {}))
     delivery = profile.get("delivery", {}).get("implementation", "ready-pr")
     if delivery not in ("ready-pr", "branch"):
@@ -88,6 +98,9 @@ def validate_evaluation(evaluation):
     for flag in ("acceptance_launch", "acceptance_network"):
         if not isinstance(evaluation.get(flag, False), bool):
             raise LoopError(f"evaluation.{flag} must be boolean")
+    ignore = evaluation.get("ignore_refs", [])
+    if not isinstance(ignore, list) or not all(isinstance(r, str) and r.startswith("refs/") for r in ignore):
+        raise LoopError("evaluation.ignore_refs must list ref globs such as refs/t3/*")
     if evaluation.get("acceptance_launch") and not evaluation.get("acceptance_commands"):
         raise LoopError("evaluation.acceptance_launch needs acceptance_commands: how to start and probe the system")
 
@@ -158,11 +171,72 @@ def validate_review(report, run, candidate, kind="review"):
             raise LoopError("Finding severity must be blocking or advisory")
         if not all(isinstance(finding.get(k), str) and finding[k].strip() for k in ("id", "question", "evidence", "requested_change", "resolution_condition")):
             raise LoopError("Findings need id, question, evidence, requested_change, resolution_condition")
+        finding_extras(finding, code_review, expected)
+    if code_review:
+        for item in entries:
+            if item["status"] == "fail" and not any(f["severity"] == "blocking" and f.get("fails") == item["id"] for f in findings):
+                raise LoopError(f"Rubric item {item['id']} fails without a blocking finding that names it in fails")
+    if kind == "acceptance" and run.get("mode") == "implementation" and report.get("round") != run.get("round"):
+        raise LoopError("Acceptance evidence must come from the current round: set round to " + str(run.get("round")))
     if report["verdict"] == "pass":
         waived = set(run.get("waivers", {}))
         required = expected if code_review else {c["id"] for c in run["criteria"] if c.get("required", True) and c["id"] not in waived}
         if any(c["id"] in required and c["status"] != "pass" for c in entries) or any(f["severity"] == "blocking" for f in findings):
             raise LoopError("A pass cannot have unresolved required criteria or blocking findings")
+    return report
+
+
+def finding_extras(finding, code_review, allowed):
+    """files, fails, design_concern and follow_up (v0.4)."""
+    files = finding.get("files", [])
+    if not isinstance(files, list) or not all(isinstance(f, str) and f.strip() for f in files):
+        raise LoopError("Finding files must be a list of paths")
+    blocking = finding["severity"] == "blocking"
+    if blocking and code_review and not files:
+        raise LoopError(f"Blocking code finding {finding['id']} must name the files it concerns")
+    if blocking and finding.get("fails") not in allowed:
+        raise LoopError(f"Blocking finding {finding['id']} must name in fails the rubric item or criterion it fails: {', '.join(sorted(allowed))}")
+    concern = finding.get("design_concern")
+    if concern is not None and not (isinstance(concern, str) and concern.strip()):
+        raise LoopError("design_concern must say which decision it questions, and why")
+    follow = finding.get("follow_up")
+    if follow is not None and not (isinstance(follow, dict) and isinstance(follow.get("reason"), str) and follow["reason"].strip()):
+        raise LoopError("follow_up must be {reason}")
+
+
+def extract_json(text):
+    """The first JSON object in prose or a code fence."""
+    for match in re.finditer(r"\{", text):
+        try:
+            value, _ = json.JSONDecoder().raw_decode(text[match.start():])
+        except ValueError:
+            continue
+        if isinstance(value, dict):
+            return value
+    raise LoopError("No JSON object found in the report")
+
+
+def normalize_report(raw, round_number, severities):
+    """review --normalize: shape repairs that never change the verdict."""
+    changes = []
+    report = raw if isinstance(raw, dict) else extract_json(raw)
+    if not isinstance(raw, dict):
+        changes.append("extracted JSON from text")
+    for number, finding in enumerate(report.get("findings") or [], 1):
+        if not isinstance(finding, dict):
+            continue
+        word = str(finding.get("severity", "")).strip().lower()
+        mapped = severities.get(word, "blocking")
+        if finding.get("severity") != mapped:
+            changes.append(f"severity {finding.get('severity')!r} -> {mapped}" + ("" if word in severities else " (unknown: fail closed)"))
+            finding["severity"] = mapped
+        if not finding.get("id"):
+            finding["id"] = f"R{round_number}-{number}"
+            changes.append(f"assigned id {finding['id']}")
+    blocking = any(isinstance(f, dict) and f.get("severity") == "blocking" for f in report.get("findings") or [])
+    if report.get("verdict") == "pass" and blocking:
+        raise LoopError("The verdict contradicts the findings (pass with blocking findings); --normalize does not change verdicts")
+    report["normalized"] = changes
     return report
 
 

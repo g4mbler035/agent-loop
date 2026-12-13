@@ -3,8 +3,21 @@
   "artifact_digest": "commit returned by submit",
   "verdict": "pass",
   "criteria": [
-    {"id": "AC-1", "status": "pass", "evidence": ["Input X -> observed Y (log: checks/1/flow-1.log)"]},
-    {"id": "AC-2", "status": "not_checked", "evidence": ["Needs production data; not available locally"]}
+    {
+      "id": "AC-1",
+      "status": "pass",
+      "evidence": [
+        "Input X -> observed Y (log: checks/1/flow-1.log)"
+      ]
+    },
+    {
+      "id": "AC-2",
+      "status": "not_checked",
+      "evidence": [
+        "Needs production data; not available locally"
+      ]
+    }
   ],
-  "findings": []
+  "findings": [],
+  "round": 1
 }

@@ -1,0 +1,20 @@
+# agent-loop global config: your defaults for every project.
+default_max_rounds = 3
+max_red_gates = 3
+
+[review]
+require_different_host = false
+require_different_model = false
+
+[review.routing]   # author harness -> reviewer harness
+claude = "codex"
+codex = "claude"
+
+[review.checkpoint]
+unattended = "block"   # block | continue
+
+[hosts.codex]
+extra_args = []
+
+[hosts.claude]
+extra_args = []

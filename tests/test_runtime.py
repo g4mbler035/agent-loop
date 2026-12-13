@@ -4,7 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from support import CLI, loop
+from support import CLI, loop, profile_path
 
 
 class RuntimeTests(unittest.TestCase):
@@ -21,7 +21,7 @@ class RuntimeTests(unittest.TestCase):
         self.git("add", "app.py")
         self.git("commit", "-m", "baseline")
         self.call("init", "--scope", "personal")
-        self.profile_file = self.root / ".loop/profile.json"
+        self.profile_file = profile_path(self.root)
         self.profile = json.loads(self.profile_file.read_text())
         self.brief = self.root / ".loop/features/task.md"
         self.brief.write_text("Compare claims from the supplied source bundle.\n")
@@ -36,7 +36,7 @@ class RuntimeTests(unittest.TestCase):
         return result.stdout.strip()
 
     def call(self, *args, code=0):
-        result = subprocess.run([sys.executable, str(CLI), "--project", str(self.root), *map(str, args)], capture_output=True, text=True)
+        result = subprocess.run([sys.executable, str(CLI), "--project", str(self.root), "--full", *map(str, args)], capture_output=True, text=True)
         self.assertEqual(result.returncode, code, result.stdout + result.stderr)
         return json.loads(result.stdout if code != 2 else result.stderr)
 
@@ -68,6 +68,8 @@ class RuntimeTests(unittest.TestCase):
         if run["mode"] == "implementation" and kind == "review":
             entry = report.pop("criteria")[0]
             report["rubric"] = [{**entry, "id": name} for name in ("correctness", "architecture", "test_quality")]
+        if kind == "acceptance":
+            report["round"] = run["round"]
         path = self.root / ".loop" / f"{kind}-input.json"
         path.write_text(json.dumps(report))
         return self.call("review", "--run", self.run_id, "--kind", kind, "--report", path, code=code)
@@ -223,7 +225,7 @@ class RuntimeTests(unittest.TestCase):
         self.root = Path(self.temp.name) / "notes"
         self.root.mkdir()
         self.call("init", "--scope", "university")
-        path = self.root / ".loop/profile.json"
+        path = profile_path(self.root)
         profile = json.loads(path.read_text())
         profile["no_gate_reason"] = "Research-only workspace"
         for policy in profile["gate_policy"].values():
@@ -329,7 +331,7 @@ class RuntimeTests(unittest.TestCase):
         self.start("implementation")
         first = self.run_id
         self.begin("implementation")
-        process = subprocess.Popen([sys.executable, str(CLI), "--project", str(self.root), "check", "--run", first], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        process = subprocess.Popen([sys.executable, str(CLI), "--project", str(self.root), "--full", "check", "--run", first], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         try:
             deadline = time.monotonic() + 10
             while not started.exists() and time.monotonic() < deadline:
