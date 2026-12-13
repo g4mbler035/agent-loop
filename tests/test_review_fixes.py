@@ -305,3 +305,11 @@ class WaiverLimitTests(Project):
     def test_pr_template_has_waived_line(self):
         from test_v03 import TEMPLATES
         self.assertIn("Waived:", (TEMPLATES / "pr-body.md").read_text())
+
+
+class DefaultCriteriaTests(unittest.TestCase):
+    def test_mode_defaults_are_not_copies_of_examples(self):
+        from test_v03 import TEMPLATES
+        from support import ROOT
+        for mode in ("design", "research", "learning"):
+            self.assertNotEqual((TEMPLATES / f"criteria-{mode}.json").read_text(), (ROOT / "examples" / mode / "criteria.json").read_text(), mode)
