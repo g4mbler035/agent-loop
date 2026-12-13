@@ -19,4 +19,4 @@ Implementation mode of the [orchestrator cycle](../loop-orchestrator/SKILL.md); 
    - `blocked` / `exhausted`: report the open findings and ask the user whether to push a **draft** PR with them; unattended, push one only if the task authorizes it. Leave the run undelivered.
    Done when: the PR URL, gate results, acceptance and review outcome, rounds used, and agent decisions are with the user. Merging is the user's.
 
-Passing review never outweighs a failing gate or an unobserved criterion; only the user can waive a criterion that cannot be checked here (`waive`). A rebase or stack sync changes the commit: `submit` again.
+Passing review never outweighs a failing gate or an unobserved criterion; only the user can waive a criterion that no evaluator could check here (`waive`); list waivers in the PR body. A rebase or stack sync changes the commit: `submit` again.

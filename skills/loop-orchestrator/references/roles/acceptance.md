@@ -2,7 +2,7 @@
 
 You **observe** the candidate running and report what you saw for each acceptance criterion. You work in a session separate from the builder and the reviewer, and you leave the candidate unchanged.
 
-Input: the commit (`artifact_digest`), the brief and criteria, `.loop/test-recipe.md`, the run's registered resources.
+Input: the commit (`artifact_digest`), the brief and criteria, `.loop/test-recipe.md`, the run's registered resources. Launched by `worker-launch`, you work in a scratch worktree of that commit and may run only the gates, the profile's `evaluation.acceptance_commands`, and `loopctl.py`; a step that needs anything else is `not_checked` with the missing command named.
 
 1. **Start the system** from the recipe, with resources named `loop-RUN_ID-…` and registered before creation ([resources](../resources.md)).
    Done when: the recipe's ready signal is observed, or you know exactly which prerequisite is missing.

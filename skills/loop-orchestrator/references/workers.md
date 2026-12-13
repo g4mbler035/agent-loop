@@ -4,7 +4,7 @@ A **host** is the harness a worker runs in: `native` (a subagent of your own ses
 
 ## Choosing the reviewer
 
-`settings` shows `review.routing`, a map from author host to reviewer host. Default: `claude → codex`, `codex → claude`. Set your own in `~/.agent-loop/defaults.json` (template: [`templates/defaults.json`](../templates/defaults.json)) or per project under `review` in `profile.json`. Hosts without an adapter (Copilot, Cursor) can appear in routing as authors; their reviewer is then launched or run natively by you.
+`settings` shows `review.routing`, a map from author host to reviewer host. Default: `claude → codex`, `codex → claude`. Set your own in `~/.agent-loop/defaults.json` (template: [`templates/defaults.json`](../templates/defaults.json)) or per project under `review` in `profile.json`. Hosts without an adapter (`copilot`, `cursor`, any lowercase name) can be passed to `--author-host` and appear in routing as authors; their reviewer is launched on claude or codex, or run natively by you.
 
 Enforcement is opt-in: `review.require_different_host: true` refuses a review whose registered host equals the author's; `require_different_model: true` does the same for observed models. Leave them off where you cannot register workers.
 
@@ -24,7 +24,25 @@ The helper runs the CLI synchronously, saves its output and session under `.loop
 | scratch | code reviewer, acceptance checker | `--sandbox workspace-write` in the scratch worktree (no network) | `--permission-mode dontAsk`; allowed: read/search tools, read-only git, `git checkout/stash/apply/revert --no-commit`, the profile's check commands; denied: Edit, Write, commit, push, remote, gh, rm |
 | read | non-code reviewer | `--sandbox read-only` | `dontAsk`; read/search tools and read-only git |
 
-Every launch also gets read access to `.loop/` (Claude `--add-dir`). The Claude allowlist is a guardrail on top of the disposable worktree, not a sandbox: a check command can still do whatever that command does. Extra flags per host: `hosts.HOST.extra_args` in defaults or profile. Model calls are billed to your subscription or API account. The observed model is read from the host's output (Claude: the `modelUsage` entry with the most output).
+`worker-launch` holds the run lock only to prepare and to register, so a reviewer and a checker for one run can launch in parallel. A candidate submitted while a worker runs voids that worker's output.
+
+Every launch also gets read access to `.loop/` (Claude `--add-dir`). After a code evaluator, the helper also compares every ref of the repository (branches, tags, stash) with the state before the launch, because worktree removal does not undo ref changes.
+
+### Preparing evaluators: `evaluation` in profile.json
+
+```json
+"evaluation": {
+  "scratch_copy": [".env"],
+  "scratch_setup": [["npm", "ci"]],
+  "acceptance_launch": true,
+  "acceptance_commands": [["docker", "compose"], ["curl"], ["npm", "run", "start"]],
+  "acceptance_network": true
+}
+```
+
+- `scratch_copy`: untracked files or folders copied from the workspace into each scratch worktree (config, `.env`). Copying `node_modules` or `.venv` works but is slow; prefer setup.
+- `scratch_setup`: argv commands the helper runs in the scratch worktree before the launch, with network, logs in the worker folder. A failure aborts the launch.
+- `acceptance_launch`: allows launching the acceptance checker. It needs `acceptance_commands`, the argv prefixes it may run besides the gates and `loopctl.py` (to register and clean resources). Codex gets `.loop/` writable and, with `acceptance_network`, network. Without this section, run the checker as a native subagent. The Claude allowlist is a guardrail on top of the disposable worktree, not a sandbox: a check command can still do whatever that command does. Extra flags per host: `hosts.HOST.extra_args` in defaults or profile. Model calls are billed to your subscription or API account. The observed model is read from the host's output (Claude: the `modelUsage` entry with the most output).
 
 ## Native and other sessions
 

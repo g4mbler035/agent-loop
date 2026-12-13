@@ -27,6 +27,18 @@ Review fixes before release:
 - `settings --init` creates personal defaults; `AGENT_LOOP_HOME` names a folder.
 - loop-learn evaluates the session record after coaching, not the materials
   before it.
+- Profile `evaluation` section: `scratch_copy` and `scratch_setup` prepare the
+  scratch worktree; `acceptance_launch` with `acceptance_commands` (and
+  optional `acceptance_network`) lets a launched checker start the system and
+  clean resources. Without it, launching a checker is refused.
+- Evaluators cannot write refs (`git stash` and `checkout` removed from the
+  allowlist); the helper compares all refs before and after.
+- `worker-launch` releases the run lock while the worker runs: reviewer and
+  checker launch in parallel.
+- `waive` only for criteria every current report marks `not_checked`, never on
+  unattended runs; the PR body lists waivers and the reviewer's harness.
+- Default design criteria are generic; `--author-host` accepts any harness
+  name; `settings` outside a project creates no `.loop/`.
 
 
 - **Lighter protocol.** `submit` freezes the candidate and runs gates in one

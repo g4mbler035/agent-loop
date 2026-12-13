@@ -13,7 +13,8 @@ Configures one project. `LOOPCTL` is `scripts/loopctl.py` in the sibling `loop-o
 3. **Gates.** Add checks for the existing unit and integration suites (argv arrays, check-only formatters). Missing suites: describe the exact tests needed and ask; write tests only when the task authorizes changing the repo, as a reviewable branch. Inapplicable kinds get `required: false` with a reason; a profile with no checks also gets `no_gate_reason`.
    Done when: every required kind has a check, or the user has the precise list of missing tests.
 4. **Recipe.** Write `test-recipe.md` from its template: start, ready signal, one flow per kind of criterion, every resource with cleanup and `verify_absent` ([resources](../loop-orchestrator/references/resources.md)). Run `baseline` and walk the recipe on the base branch.
-   Done when: the recipe's status line says what was verified and what was not.
+   For launched evaluators, add the profile's `evaluation` section ([workers](../loop-orchestrator/references/workers.md)): the install command and untracked config a fresh checkout needs, and the commands the recipe uses to start and probe the system.
+   Done when: the recipe's status line says what was verified and what was not, and evaluators either run the gates in a prepared scratch worktree or are known to run as native subagents.
 5. **Agentic products.** Only when prompts, tools, or model behavior are part of the product: read [agentic projects](references/agentic-projects.md), assess eve, and add a required `agent_eval` gate.
    Done when: applicability, rationale, harness, and missing credentials are recorded.
 6. **Hand off.** Tell the user which loops now apply, the start command for each, and which files stay local.

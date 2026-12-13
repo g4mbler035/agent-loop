@@ -6,7 +6,7 @@
 
 | Path | Written by | Content |
 |---|---|---|
-| `.loop/profile.json` | loop-setup | All settings: checks, gate policy, delivery, tracker, review policy |
+| `.loop/profile.json` | loop-setup | All settings: checks, gate policy, delivery, tracker, review policy, launched evaluators (`evaluation`) |
 | `.loop/profile.md` | loop-setup | Domain context only |
 | `.loop/test-recipe.md` | loop-setup | How to start, exercise, and clean up the system |
 | `.loop/features/NAME/` | loop-design | `brief.md`, `criteria.json`, design docs, ADR drafts |
@@ -43,7 +43,7 @@ All take `--project PROJECT`; run commands also take `--run ID`.
 | `decision --owner user\|agent --text T --basis B` | Decision ledger |
 | `resource --spec F` / `resource --cleanup` | Register / clean owned resources |
 | `absent --kind path\|docker-container\|docker-volume\|docker-network --name N [--root WORKSPACE]` | Exit 0 when verifiably gone; 1 when present or not verifiable |
-| `waive --criterion ID --reason T` | Record the user's acceptance of a required criterion that cannot be checked here; re-opens judgment of the current candidate |
+| `waive --criterion ID --reason T` | On the user's decision, accept a required criterion every current report marks `not_checked`; refused on unattended runs; re-opens judgment of the current candidate |
 | `block --reason T` · `pause` · `resume --reason T [--extra-rounds N]` · `invalidate --reason T` | Flow control |
 
 Exit codes: 0 ok; 1 a check or gate failed, or could not be verified (JSON on stdout); 2 refused (JSON `error` on stderr).

@@ -17,7 +17,7 @@ You are the **coordinator**. You delegate authorship and evaluation, carry findi
    - `start --mode MODE --brief FILE --criteria FILE`
    - `start --mode MODE --brief-text "…" --criterion "…" [--criterion "ID: …"]` for small tasks
 
-   Add `--workspace WORKTREE` for code, `--author-host claude|codex` (the harness the author runs in; your own subagent runs in your harness), `--max-rounds N` only when the task sets a budget. Without `--author-host`, reviewer routing is off and `start` warns.
+   Add `--workspace WORKTREE` for code, `--author-host HOST` (the harness the author runs in: `claude`, `codex`, `copilot`, …; your own subagent runs in your harness), `--max-rounds N` only when the task sets a budget. Without `--author-host`, reviewer routing is off and `start` warns.
    Done when: you hold a run id.
 3. **Author.** Commission the author with the brief, criteria, decisions, and every open finding; the entry skill names the author's role file. One writer per workspace.
    Done when: the candidate is committed with a clean worktree (code) or saved as one artifact file/folder outside `.loop/runs` (other modes).
@@ -27,7 +27,7 @@ You are the **coordinator**. You delegate authorship and evaluation, carry findi
    - **reviewer**, every mode: [reviewer role](references/roles/reviewer.md). A new reviewer session each round.
    - **acceptance checker**, code only: [acceptance role](references/roles/acceptance.md). A session distinct from author and reviewer.
 
-   Pick the reviewer's host from routing (`settings` → `review.routing`, default Claude ↔ Codex): the author's harness maps to the reviewer's. `worker-launch --role review|acceptance --prompt FILE` launches the routed CLI and records its session; for code it runs the evaluator in a disposable worktree of the candidate commit. When the routed CLI is unavailable use a native subagent; `finish` then notes that the review was not cross-harness, and the delivery says so. Submit each report with `review --run ID [--kind acceptance] --report FILE` (or `--report -` and JSON on stdin).
+   Pick the reviewer's host from routing (`settings` → `review.routing`, default Claude ↔ Codex): the author's harness maps to the reviewer's. `worker-launch --role review|acceptance --prompt FILE` launches the routed CLI and records its session; for code it runs the evaluator in a disposable worktree of the candidate commit. Launch the reviewer and the checker in parallel (two background commands). A launched checker needs the profile's `evaluation` section ([workers](references/workers.md)); without it, run the checker as a native subagent. When the routed CLI is unavailable use a native subagent; `finish` then notes that the review was not cross-harness, and the delivery says so. Submit each report with `review --run ID [--kind acceptance] --report FILE` (or `--report -` and JSON on stdin).
    Done when: every required report is submitted, or an evaluator cannot run and you recorded `block --reason`.
 6. **Decide.** `finish --run ID`, then act on the result:
 
