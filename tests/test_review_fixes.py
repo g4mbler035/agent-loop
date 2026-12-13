@@ -125,3 +125,43 @@ class CleanupVerificationTests(Project):
         self.call("resource", "--run", run["id"], "--spec", spec)
         state = self.call("resource", "--run", run["id"], "--cleanup")
         self.assertEqual(state["resources"][name]["status"], "cleanup_failed")
+
+
+class JudgmentTests(Project):
+    def test_red_gate_decides_without_evaluators(self):
+        path, profile = self.init()
+        profile["checks"][0]["argv"] = [sys.executable, "-c", "raise SystemExit(3)"]
+        path.write_text(json.dumps(profile))
+        run = self.call("start", "--mode", "implementation", "--brief-text", "x", "--criterion", "y")
+        self.assertEqual(self.call("submit", "--run", run["id"], code=1)["gate"]["status"], "fail")
+        done = self.call("finish", "--run", run["id"])
+        self.assertEqual((done["status"], done["phase"]), ("active", "needs_work"))
+        self.assertEqual(done["completion"]["missing"], [])
+        self.assertIn("gate: unit fail", done["completion"]["blockers"])
+
+    def test_user_waiver_lets_an_uncheckable_criterion_pass(self):
+        self.init(gates=False)
+        artifact = self.root / "report.md"
+        artifact.write_text("answer")
+        run = self.call("start", "--mode", "research", "--brief-text", "q", "--criterion", "Answered", "--criterion", "Checked against paywalled archive", "--max-rounds", "1")
+        submitted = self.call("submit", "--run", run["id"], "--artifact", artifact)
+        report = json.loads(self.report(submitted, "r1"))
+        report["verdict"] = "blocked"
+        report["criteria"][1] = {"id": "AC-2", "status": "not_checked", "evidence": ["Archive needs a subscription"]}
+        self.call("review", "--run", run["id"], "--report", "-", stdin=json.dumps(report))
+        self.assertEqual(self.call("finish", "--run", run["id"])["status"], "exhausted")
+        self.call("waive", "--run", run["id"], "--criterion", "AC-3", "--reason", "x", code=2)
+        self.call("waive", "--run", run["id"], "--criterion", "AC-2", "--reason", "User: archive unavailable, accept without it")
+        done = self.call("finish", "--run", run["id"])
+        self.assertEqual(done["status"], "ready")
+        self.assertIn("waived by user: AC-2", done["completion"]["notes"])
+
+    def test_finish_notes_missing_cross_harness_review(self):
+        self.init(gates=False)
+        artifact = self.root / "report.md"
+        artifact.write_text("answer")
+        run = self.call("start", "--mode", "research", "--brief-text", "q", "--criterion", "a", "--author-host", "claude")
+        submitted = self.call("submit", "--run", run["id"], "--artifact", artifact)
+        self.call("review", "--run", run["id"], "--report", "-", stdin=self.report(submitted, "native-reviewer"))
+        notes = self.call("finish", "--run", run["id"])["completion"]["notes"]
+        self.assertIn("cross-harness review not shown: reviewer or author harness unknown", notes)

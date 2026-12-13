@@ -352,29 +352,58 @@ def cmd_review(ctx, args):
     run["phase"] = "reviewed" if args.kind == "review" else "evaluating"
 
 
+def report_passes(report, run, code_review):
+    """A report passes when its verdict is pass, or when the only items keeping
+    it from passing are criteria the user waived."""
+    if not report:
+        return False
+    if report["verdict"] == "pass":
+        return True
+    waived = set(run.get("waivers", {}))
+    if code_review or not waived or any(f["severity"] == "blocking" for f in report["findings"]):
+        return False
+    required = {c["id"] for c in run["criteria"] if c.get("required", True)} - waived
+    return all(c["status"] == "pass" for c in report["criteria"] if c["id"] in required)
+
+
 def cmd_finish(ctx, args):
     directory, run = ctx["directory"], ctx["run"]
     require_active(run)
     round_dir, candidate = current_round(directory, run)
-    names = ["review"] + (["acceptance"] if run["mode"] == "implementation" else [])
+    code = run["mode"] == "implementation"
+    names = ["review"] + (["acceptance"] if code else [])
     reports = {name: read_json(round_dir / f"{name}.json") if (round_dir / f"{name}.json").exists() else {} for name in names}
+    verdicts = {name: report_passes(report, run, code and name == "review") for name, report in reports.items()}
     missing = [name + " report" for name, report in reports.items() if not report]
-    blockers = [name + ": " + report["verdict"] for name, report in reports.items() if report and report["verdict"] != "pass"]
+    blockers = [name + ": " + report["verdict"] for name, report in reports.items() if report and not verdicts[name]]
     for name, report in reports.items():
         blockers += [f"{name} finding {f['id']}: {f['requested_change']}" for f in report.get("findings", []) if f["severity"] == "blocking"]
-    passed = all(r.get("verdict") == "pass" for r in reports.values())
-    if run["mode"] == "implementation":
+    passed = all(verdicts.values())
+    notes = []
+    if code:
         result = read_json(round_dir / "gate.json") if (round_dir / "gate.json").exists() else {}
         if not result:
             missing.append("gate result (run `check`)")
         elif result["status"] == "fail":
             blockers += ["gate: " + r["id"] + " " + r["status"] for r in result["checks"] if r["required"] and r["status"] != "pass"]
             blockers += ["gate missing: " + k for k in result["missing_required_kinds"]]
+            # A red gate already decides the round; evaluators would judge a known-bad commit.
+            missing = [m for m in missing if not m.endswith(" report")]
+            notes.append("gate failed: evaluators skipped for this candidate")
         permitted_na = result.get("status") == "not_applicable" and bool(read_json(directory / "profile.json").get("no_gate_reason"))
         passed = passed and (result.get("status") == "pass" or permitted_na) and result.get("artifact_digest") == candidate["snapshot"]["digest"]
     missing += ["cleanup: " + name for name, resource in run["resources"].items() if resource["status"] != "cleaned"]
     next_action = "supply missing evidence (no round is spent)" if missing else "deliver" if passed else "send findings to the author, then submit a revision"
-    run["completion"] = {"missing": missing, "blockers": blockers, "next_action": next_action, "round": run["round"], "max_rounds": run["max_rounds"]}
+    if reports["review"]:
+        reviewer = run["workers"].get(reports["review"]["reviewer_id"], {}).get("host")
+        source = candidate.get("author_host") if candidate.get("author_host") != "native" else None
+        if not reviewer or not source:
+            notes.append("cross-harness review not shown: reviewer or author harness unknown")
+        elif reviewer == source:
+            notes.append(f"review ran on the author's harness ({source})")
+    if run.get("waivers"):
+        notes.append("waived by user: " + ", ".join(sorted(run["waivers"])))
+    run["completion"] = {"missing": missing, "blockers": blockers, "notes": notes, "next_action": next_action, "round": run["round"], "max_rounds": run["max_rounds"]}
     if missing:
         run["phase"] = "awaiting_evidence"
     elif passed:
@@ -515,6 +544,19 @@ def cmd_resource(ctx, args):
         resource["verified_at"] = now()
 
 
+def cmd_waive(ctx, args):
+    run = ctx["run"]
+    if run["status"] not in ("active", "blocked", "exhausted", "paused"):
+        raise LoopError("Waivers apply to an unfinished run")
+    ids = {c["id"] for c in run["criteria"]}
+    if args.criterion not in ids:
+        raise LoopError(f"Unknown criterion {args.criterion}")
+    run.setdefault("waivers", {})[args.criterion] = {"reason": args.reason, "at": now()}
+    if run["status"] in ("blocked", "exhausted") and run["round"]:
+        # The waiver changes the judgment, not the candidate: let finish re-judge it.
+        run["status"] = "active"
+
+
 def cmd_block(ctx, args):
     run = ctx["run"]
     require_active(run)
@@ -581,7 +623,7 @@ PROJECT_COMMANDS = {"init": cmd_init, "validate": cmd_validate, "settings": cmd_
                     "task": cmd_task, "feature-plan": cmd_feature_plan, "absent": cmd_absent, "start": cmd_start}
 RUN_COMMANDS = {"status": cmd_status, "submit": cmd_submit, "round": cmd_round, "check": cmd_check, "review": cmd_review,
                 "finish": cmd_finish, "worker": cmd_worker, "worker-launch": cmd_worker_launch, "decision": cmd_decision,
-                "resource": cmd_resource, "block": cmd_block, "pause": cmd_pause, "resume": cmd_resume,
+                "resource": cmd_resource, "waive": cmd_waive, "block": cmd_block, "pause": cmd_pause, "resume": cmd_resume,
                 "invalidate": cmd_invalidate, "deliver": cmd_deliver}
 
 
@@ -665,6 +707,9 @@ def parser():
         elif name == "deliver":
             command.add_argument("--reference", required=True, help="PR URL, branch name, or output path")
             command.add_argument("--receipt", "--pr-receipt", dest="receipt")
+        elif name == "waive":
+            command.add_argument("--criterion", required=True)
+            command.add_argument("--reason", required=True, help="The user's words and why the criterion cannot be checked here")
         elif name in ("invalidate", "block"):
             command.add_argument("--reason", required=True)
         elif name == "worker":

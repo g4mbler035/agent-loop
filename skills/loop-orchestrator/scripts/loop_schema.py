@@ -137,7 +137,8 @@ def validate_review(report, run, candidate, kind="review"):
         if not all(isinstance(finding.get(k), str) and finding[k].strip() for k in ("id", "question", "evidence", "requested_change", "resolution_condition")):
             raise LoopError("Findings need id, question, evidence, requested_change, resolution_condition")
     if report["verdict"] == "pass":
-        required = expected if code_review else {c["id"] for c in run["criteria"] if c.get("required", True)}
+        waived = set(run.get("waivers", {}))
+        required = expected if code_review else {c["id"] for c in run["criteria"] if c.get("required", True) and c["id"] not in waived}
         if any(c["id"] in required and c["status"] != "pass" for c in entries) or any(f["severity"] == "blocking" for f in findings):
             raise LoopError("A pass cannot have unresolved required criteria or blocking findings")
     return report
