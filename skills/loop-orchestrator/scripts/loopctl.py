@@ -6,12 +6,15 @@ Typical round: start -> submit -> review (acceptance + review) -> finish -> deli
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -247,7 +250,10 @@ def cmd_start(ctx, args):
            "delivery_policy": profile.get("delivery", {"implementation": "ready-pr"}), "review_policy": settings["review"],
            "workers": {}, "resources": {}, "decisions": [], "context": profile.get("context", {}), "tracker": profile.get("tracker", {})}
     save_run(directory, run)
-    return {**run, "next": "Have the author produce a candidate, then: submit --run " + run_id + ("" if args.mode == "implementation" else " --artifact PATH")}
+    result = {**run, "next": "Have the author produce a candidate, then: submit --run " + run_id + ("" if args.mode == "implementation" else " --artifact PATH")}
+    if author_host(run) is None:
+        result["warning"] = "Author harness unknown: reviewer routing is off. Pass --author-host claude|codex (a Claude Code subagent is claude)."
+    return result
 
 
 def begin_round(ctx, args):
@@ -401,20 +407,66 @@ def register(run, record, role):
     return record
 
 
+def author_host(run):
+    """The harness the author runs in, or None when unknown. A native subagent
+    has no harness of its own: --author-host names the parent's harness."""
+    registered = [w.get("host") for w in run["workers"].values() if w["role"] == "author" and w.get("host") not in (None, "native")]
+    host = registered[-1] if registered else run.get("author_host")
+    return None if host in (None, "native") else host
+
+
+@contextmanager
+def scratch_worktree(run):
+    """A disposable detached worktree at the candidate commit, removed afterwards."""
+    workspace = Path(run["workspace"])
+    folder = Path(tempfile.mkdtemp(prefix=f"loop-{run['id']}-scratch-"))
+    folder.rmdir()
+    git(workspace, "worktree", "add", "--detach", str(folder), run["candidate_digest"])
+    try:
+        yield folder
+    finally:
+        subprocess.run(["git", "-C", str(workspace), "worktree", "remove", "--force", str(folder)], capture_output=True)
+        shutil.rmtree(folder, ignore_errors=True)
+        subprocess.run(["git", "-C", str(workspace), "worktree", "prune"], capture_output=True)
+
+
 def cmd_worker_launch(ctx, args):
     run, directory = ctx["run"], ctx["directory"]
     if run["status"] not in ("active", "blocked"):
         raise LoopError("Workers can only join an active or blocked run")
-    settings = effective_settings(read_json(directory / "profile.json"))
+    profile = read_json(directory / "profile.json")
+    settings = effective_settings(profile)
     host = args.host
     if not host and args.role != "author":
-        authors = [w.get("host") for w in run["workers"].values() if w["role"] == "author"]
-        host = route_reviewer(settings, (authors[-1] if authors else None) or run.get("author_host"))
+        source = author_host(run)
+        if not source:
+            raise LoopError("Author's harness is unknown, so routing cannot pick a reviewer. Start with --author-host claude|codex "
+                            "(a Claude Code subagent is claude), or pass --host")
+        host = route_reviewer(settings, source)
+        if not host:
+            raise LoopError(f"No routing rule for author host {source}; add one to review.routing or pass --host")
     if host not in LAUNCHABLE:
-        raise LoopError("Choose --host codex|claude (no routing rule matched the author's host)")
+        raise LoopError("Workers can be launched on codex or claude only")
+    evaluator = args.role != "author"
+    code = run["mode"] == "implementation"
+    if evaluator and code and run["round"] < 1:
+        raise LoopError("Submit a candidate before launching evaluators")
+    prompt = Path(args.prompt).read_text(encoding="utf-8")
+    common = dict(model=args.model, timeout=args.timeout, extra_args=settings["hosts"].get(host, {}).get("extra_args", []), read_dirs=[ctx["state"]])
+    destination = directory / "workers" / uuid.uuid4().hex[:12]
     try:
-        record = launch(host, Path(run["workspace"]), Path(args.prompt).read_text(encoding="utf-8"), directory / "workers" / uuid.uuid4().hex[:12],
-                        args.model, args.role == "author", args.timeout, settings["hosts"].get(host, {}).get("extra_args", []))
+        if evaluator and code:
+            before = current_round(directory, run)[1]["snapshot"]
+            with scratch_worktree(run) as scratch:
+                record = launch(host, scratch, prompt, destination, access="scratch", commands=[c["argv"] for c in profile["checks"]], **common)
+            try:
+                unchanged = snapshot(run) == before
+            except LoopError:
+                unchanged = False
+            if not unchanged:
+                raise LoopError("The evaluator changed the candidate workspace; its output cannot count. Restore the candidate and relaunch")
+        else:
+            record = launch(host, Path(run["workspace"]), prompt, destination, access="author" if not evaluator else "read", **common)
     except (ValueError, subprocess.TimeoutExpired) as exc:
         raise LoopError(str(exc)) from exc
     register(run, record, args.role)

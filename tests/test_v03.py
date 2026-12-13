@@ -218,7 +218,7 @@ class RoutingTests(Project):
         self.assertEqual(validate_review(report, run, candidate)["verdict"], "pass")
 
     def test_claude_reviewer_cannot_edit_and_model_is_read(self):
-        argv = launch_argv("claude", Path("."), Path("."), "opus", False, [])
+        argv = launch_argv("claude", Path("."), Path("."), "opus", "read", [])
         self.assertIn("--disallowedTools", argv)
         self.assertNotIn("acceptEdits", argv)
         receipt = json.dumps({"session_id": "s1", "result": "{}", "modelUsage": {"claude-opus-x": {}}})

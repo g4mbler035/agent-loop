@@ -11,9 +11,13 @@ from loop_platform import process_options, resolve_argv, terminate_tree
 
 HOSTS = ("native", "codex", "claude", "t3")
 LAUNCHABLE = ("codex", "claude")
-# Tools a reviewer or checker may use in Claude Code: read, search, run commands.
-CLAUDE_READ_TOOLS = "Read Grep Glob WebSearch WebFetch Bash"
-CLAUDE_DENY_WRITES = "Edit Write NotebookEdit"
+ACCESS = ("author", "scratch", "read")
+CLAUDE_READ_TOOLS = ["Read", "Grep", "Glob", "WebSearch", "WebFetch"]
+# Read-only Git, allowed for every evaluator.
+CLAUDE_GIT_READ = ["Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)", "Bash(git status:*)", "Bash(git grep:*)", "Bash(git blame:*)"]
+# Local experiments, allowed only inside a disposable scratch worktree.
+CLAUDE_GIT_SCRATCH = ["Bash(git checkout:*)", "Bash(git stash:*)", "Bash(git apply:*)", "Bash(git revert --no-commit:*)"]
+CLAUDE_DENY = ["Edit", "Write", "NotebookEdit", "Bash(git commit:*)", "Bash(git push:*)", "Bash(git remote:*)", "Bash(gh:*)", "Bash(rm:*)"]
 
 
 def parse_receipt(host, text):
@@ -33,8 +37,13 @@ def parse_receipt(host, text):
     elif host == "claude":
         identifier = value.get("session_id")
         usage = value.get("modelUsage")
-        if not model and isinstance(usage, dict) and len(usage) == 1:
-            model = next(iter(usage))
+        if not model and isinstance(usage, dict) and usage:
+            # Claude Code often uses a small helper model beside the main one;
+            # the main model is the one that produced the most output.
+            def output(name):
+                entry = usage[name] if isinstance(usage[name], dict) else {}
+                return (entry.get("outputTokens") or 0, entry.get("costUSD") or 0)
+            model = max(usage, key=output)
     elif host == "t3":
         value = value.get("thread", value)
         identifier = value.get("id", value.get("threadId"))
@@ -45,32 +54,48 @@ def parse_receipt(host, text):
     return {"session_id": identifier, "model": model}
 
 
-def launch_argv(host, workspace, destination, model, writable, extra_args):
+def launch_argv(host, workspace, destination, model, access, extra_args, commands=(), read_dirs=()):
+    """Command line for a worker. `access`:
+    - author: writes the candidate in its workspace;
+    - scratch: evaluator in a disposable worktree of the candidate commit; may
+      run the project's commands and local Git experiments there, never commit
+      or push;
+    - read: evaluator of a non-code artifact; reads and searches only."""
+    if access not in ACCESS:
+        raise ValueError("Unknown worker access")
     if host == "codex":
+        # workspace-write confines writes to -C and blocks network by default.
+        sandbox = "read-only" if access == "read" else "workspace-write"
         argv = ["codex", "exec", "--json", "--ephemeral", "--color", "never", "--skip-git-repo-check",
-                "--sandbox", "workspace-write" if writable else "read-only", "-C", str(workspace), "-o", str(destination / "result.txt")]
+                "--sandbox", sandbox, "-C", str(workspace), "-o", str(destination / "result.txt")]
         if model:
             argv += ["--model", model]
         return argv + list(extra_args) + ["-"]
     if host == "claude":
         argv = ["claude", "-p", "--output-format", "json", "--no-session-persistence"]
-        if writable:
-            argv += ["--permission-mode", "acceptEdits", "--allowedTools", CLAUDE_READ_TOOLS + " Edit Write"]
+        if access == "author":
+            argv += ["--permission-mode", "acceptEdits", "--allowedTools", *CLAUDE_READ_TOOLS, "Edit", "Write", "Bash"]
         else:
-            argv += ["--allowedTools", CLAUDE_READ_TOOLS, "--disallowedTools", CLAUDE_DENY_WRITES]
+            # dontAsk denies every tool call not on the allowlist.
+            allowed = CLAUDE_READ_TOOLS + CLAUDE_GIT_READ
+            if access == "scratch":
+                allowed += CLAUDE_GIT_SCRATCH + [f"Bash({' '.join(c)}:*)" for c in commands]
+            argv += ["--permission-mode", "dontAsk", "--allowedTools", *allowed, "--disallowedTools", *CLAUDE_DENY]
+        for directory in read_dirs:
+            argv += ["--add-dir", str(directory)]
         if model:
             argv += ["--model", model]
         return argv + list(extra_args)
     raise ValueError(f"{host} workers cannot be launched by the helper; register their receipt instead")
 
 
-def launch(host, workspace, prompt, destination, model=None, writable=False, timeout=900, extra_args=()):
+def launch(host, workspace, prompt, destination, model=None, access="read", timeout=900, extra_args=(), commands=(), read_dirs=()):
     if type(timeout) is not int or not 1 <= timeout <= 86400:
         raise ValueError("Worker timeout must be 1..86400 seconds")
     if not shutil.which(host):
         raise ValueError(f"{host} CLI is not installed or not on PATH")
     destination.mkdir(parents=True, exist_ok=False)
-    argv = launch_argv(host, workspace, destination, model, writable, extra_args)
+    argv = launch_argv(host, workspace, destination, model, access, extra_args, commands, read_dirs)
     output = destination / ("events.jsonl" if host == "codex" else "result.json")
     with output.open("wb") as stdout, (destination / "stderr.log").open("wb") as stderr:
         process = subprocess.Popen(resolve_argv(argv), cwd=str(workspace), stdin=subprocess.PIPE, stdout=stdout, stderr=stderr, **process_options())
@@ -85,7 +110,7 @@ def launch(host, workspace, prompt, destination, model=None, writable=False, tim
     identity = parse_receipt(host, text)
     if host == "claude":
         (destination / "result.txt").write_text(str(json.loads(text).get("result", "")), encoding="utf-8")
-    return {**identity, "requested_model": model, "host": host, "provenance": "captured-launch", "argv": argv,
+    return {**identity, "requested_model": model, "host": host, "provenance": "captured-launch", "access": access, "argv": argv,
             "receipt": str(output), "result": str(destination / "result.txt")}
 
 
