@@ -313,3 +313,66 @@ class DefaultCriteriaTests(unittest.TestCase):
         from support import ROOT
         for mode in ("design", "research", "learning"):
             self.assertNotEqual((TEMPLATES / f"criteria-{mode}.json").read_text(), (ROOT / "examples" / mode / "criteria.json").read_text(), mode)
+
+
+FAKE_CODEX_LIMIT = r'''
+import json, sys
+sys.stdin.read()
+print(json.dumps({"type": "thread.started", "thread_id": "t-1"}))
+print(json.dumps({"type": "item.completed", "item": {"type": "error", "message": "Skill descriptions were shortened to fit"}}))
+print(json.dumps({"type": "turn.failed", "error": {"message": "You've hit your usage limit. Try again in 3 hours."}}))
+sys.exit(1)
+'''
+
+
+class WorkerFailureTests(EvaluatorSandboxTests):
+    def fake_codex(self, body):
+        bin_dir = Path(self.temp.name) / "codexbin"
+        bin_dir.mkdir(exist_ok=True)
+        script = bin_dir / "codex_fake.py"
+        script.write_text(body)
+        if os.name == "nt":
+            (bin_dir / "codex.cmd").write_text(f'@"{sys.executable}" "{script}" %*\r\n')
+        else:
+            launcher = bin_dir / "codex"
+            launcher.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n')
+            launcher.chmod(0o755)
+        return {"PATH": str(bin_dir) + os.pathsep + os.environ["PATH"]}
+
+    def launch_research(self, env):
+        self.init(gates=False)
+        artifact = self.root / "report.md"
+        artifact.write_text("answer")
+        run = self.call("start", "--mode", "research", "--brief-text", "q", "--criterion", "a", "--author-host", "claude")
+        self.call("submit", "--run", run["id"], "--artifact", artifact)
+        prompt = self.root / ".loop/prompt.md"
+        prompt.write_text("review")
+        with mock.patch.dict(os.environ, env):
+            return subprocess.run([sys.executable, str(CLI), "--project", str(self.root), "worker-launch", "--run", run["id"], "--role", "review", "--prompt", str(prompt)],
+                                  capture_output=True, text=True, env={**os.environ, **env})
+
+    def test_usage_limit_is_reported_as_worker_unavailable(self):
+        result = self.launch_research(self.fake_codex(FAKE_CODEX_LIMIT))
+        self.assertEqual(result.returncode, 2)
+        error = json.loads(result.stderr)
+        self.assertEqual(error["reason"], "worker_unavailable")
+        self.assertIn("usage limit", error["error"])
+        self.assertNotIn("Skill descriptions", error["error"])
+
+    def test_other_failures_show_host_text_without_reason(self):
+        body = FAKE_CODEX_LIMIT.replace("You've hit your usage limit. Try again in 3 hours.", "model crashed")
+        error = json.loads(self.launch_research(self.fake_codex(body)).stderr)
+        self.assertNotIn("reason", error)
+        self.assertIn("model crashed", error["error"])
+
+    def test_profile_model_is_recorded_when_host_omits_it(self):
+        from loop_workers import launch
+        body = 'import json,sys\nsys.stdin.read()\nprint(json.dumps({"type":"thread.started","thread_id":"t-9"}))\n'
+        env = self.fake_codex(body)
+        with mock.patch.dict(os.environ, env):
+            record = launch("codex", self.root if hasattr(self, "root") else Path(self.temp.name), "p", Path(self.temp.name) / "w", extra_args=["--model", "gpt-5.6-sol"])
+        self.assertEqual((record["model"], record["model_source"]), ("gpt-5.6-sol", "requested"))
+
+    def test_review_log_template_exists(self):
+        from test_v03 import TEMPLATES
+        self.assertIn("Reviewer value:", (TEMPLATES / "review-log.md").read_text())

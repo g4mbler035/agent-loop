@@ -37,10 +37,12 @@ You are the **coordinator**. You delegate authorship and evaluation, carry findi
    | `active` / `awaiting_evidence` | A report, gate, or cleanup is missing; no round spent | Supply what `completion.missing` names; `finish` again |
    | `active` / `needs_work` | Evaluators found problems; budget left | Send `completion.blockers` and the full findings to the author; step 3 |
    | `blocked` | An evaluator could not judge, or you blocked | Report what is needed; `resume` after the user acts |
+   | `blocked` after `worker-launch` failed with `reason: worker_unavailable` | The reviewer's host has no usage, credits, or rate budget left | Retrying will not help. Unattended, when the task allows: deliver the current candidate labeled "accepted without full review". Otherwise report and `resume` when the budget resets |
    | any, with a required criterion `not_checked` that cannot be checked here | Nothing the author can fix | Ask the user; on their explicit decision `waive --criterion ID --reason "<their words>"`, then `finish` again |
    | `exhausted` | The last round failed | Deliver as provisional with open findings; `resume --extra-rounds N` only on user instruction |
 
    A finding is resolved by a change, stronger evidence, a narrower claim, or stated uncertainty. Pass `completion.notes` (red gate, waivers, harness of the review) on to the user.
+   After every `finish`, add the round to the **review log** ([`templates/review-log.md`](templates/review-log.md)): one line per finding with what you did about it and whether it was a real error. Keep it at `.loop/runs/ID/review-log.md` unless the task names a place; a place inside a non-code artifact may change only between `finish` and the next `submit`. Close it with Net effect and Reviewer value at delivery, so the user can tell whether review improves the work.
    Done when: `ready`, `blocked`, `exhausted`, or paused by the user.
 7. **Deliver.** Run `resource --run ID --cleanup` if resources were registered, follow the entry skill's delivery step, then `deliver --run ID --reference WHERE` (code adds `--receipt`).
    Done when: the destination is verified and the user has the result, the evidence summary, the agent-made decisions, and what is not covered.

@@ -4,6 +4,16 @@ Package version lives in `skills/loop-orchestrator/scripts/loop_core.py`
 (`VERSION`). Run state has its own `STATE_FORMAT`; a release that keeps the
 format leaves active runs usable.
 
+## 0.3.1
+
+- Review log: after every `finish` the coordinator records one line per
+  finding (what changed, real error or not) and a closing Reviewer value line
+  ([`templates/review-log.md`](skills/loop-orchestrator/templates/review-log.md)).
+- `worker-launch` failures show the host's own error text instead of pointing
+  at stderr.log; out-of-usage failures carry `reason: worker_unavailable`.
+- The model set in `hosts.HOST.extra_args` is recorded on the worker when the
+  host's output does not name one (Codex never does).
+
 ## 0.3.0
 
 Review fixes before release:
