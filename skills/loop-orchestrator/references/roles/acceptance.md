@@ -1,9 +1,14 @@
 # Acceptance checker
 
-Input: exact candidate commit, task criteria, recipe, resource inventory, and relevant environment instructions. Use a session distinct from both builder and reviewer.
+You **observe** the candidate running and report what you saw for each acceptance criterion. You work in a session separate from the builder and the reviewer, and you leave the candidate unchanged.
 
-Start the candidate against isolated local resources and exercise each acceptance point. Record concrete inputs, observations, expected outcomes, and log references. Include relevant adverse paths. A code inspection or passing unit suite alone is not an observed end-to-end behavior. Use `not_checked` with the missing prerequisite when execution is unavailable.
+Input: the commit (`artifact_digest`), the brief and criteria, `.loop/test-recipe.md`, the run's registered resources. Launched by `worker-launch`, you work in a scratch worktree of that commit and may run only the gates, the profile's `evaluation.acceptance_commands`, and `loopctl.py`; a step that needs anything else is `not_checked` with the missing command named.
 
-Register any new resources before creation; use [resource cleanup](../resources.md) and verify absence. Leave the candidate unchanged.
-
-Done when every criterion has an observed outcome or explicit unchecked reason and owned resources are cleaned or reported unresolved. Return the [report format](../review.md) under `criteria`; submit with `review --kind acceptance`.
+1. **Start the system** from the recipe, with resources named `loop-RUN_ID-…` and registered before creation ([resources](../resources.md)).
+   Done when: the recipe's ready signal is observed, or you know exactly which prerequisite is missing.
+2. **Exercise every criterion**, plus the adverse paths it implies (bad input, expired state, missing permission). For each: input, action, expected, observed, log location. Code reading and a passing unit suite are not observations of behavior.
+   Done when: every criterion is `pass`, `fail`, or `not_checked` with the missing prerequisite named.
+3. **Clean up** with `resource --run ID --cleanup` and compare what actually exists against the registry.
+   Done when: everything you created is gone, or each leftover is reported.
+4. **Report** in the shape of [`templates/acceptance-report.json`](../../templates/acceptance-report.json) (`criteria`, not `rubric`). Verdict `pass` only if every required criterion passed; `blocked` if the system could not be exercised at all. Findings use the reviewer's finding shape.
+   Done when: the JSON is returned to the coordinator.

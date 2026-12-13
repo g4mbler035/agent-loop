@@ -1,55 +1,90 @@
-# Running a loop
+# Runtime reference
 
-Python 3.11+ on macOS, Linux, or Windows and Git for code work. State and gate commands need no Python packages, model keys, eve, daemon, or cloud service. Optional `worker-launch` requires an installed/authenticated Codex CLI. The host agent supplies models, delegation, research, tool access, and scheduling.
+`loopctl.py` keeps run state and evidence under `PROJECT/.loop/`. Python 3.11+, standard library only, macOS/Linux/Windows; Git for code work. No daemon and no model keys, except for optional `worker-launch`.
 
-The canonical root contains `.loop/profile.json`, `profile.md`, `test-recipe.md`, `features/`, and local `runs/`. Start a project through `loop-setup`; configure the profile before using gates. Worktrees can be elsewhere, but they must share the canonical repository's Git common directory. Always pass `--project` as the canonical root, even when the worker is in a worktree. Hidden `.loop` data is not automatically present in new worktrees: pass explicit read paths and copy only needed instructions/briefs.
+## Files
 
-Use the absolute path to `scripts/loopctl.py` in this skill. Use `python3` where `python` is unavailable. Shell examples use POSIX variable syntax; PowerShell users supply their equivalent variables or literal paths. Commands below use `LOOPCTL` and `PROJECT` as illustrative variables; supply actual paths with proper argument quoting. Do not put secrets in commands, profiles, briefs, or logs.
+| Path | Written by | Content |
+|---|---|---|
+| `.loop/profile.json` | loop-setup | All settings: checks, gate policy, delivery, tracker, review policy, launched evaluators (`evaluation`) |
+| `.loop/profile.md` | loop-setup | Domain context only |
+| `.loop/test-recipe.md` | loop-setup | How to start, exercise, and clean up the system |
+| `.loop/features/NAME/` | loop-design | `brief.md`, `criteria.json`, design docs, ADR drafts |
+| `.loop/tasks/` | `task` | Saved GitHub/Linear/text tasks; never committed |
+| `.loop/runs/ID/` | runtime | State, brief/profile snapshot, rounds, reports, logs |
+| `~/.agent-loop/defaults.json` | `settings --init`, then you | Personal defaults (`AGENT_LOOP_HOME` names another folder) |
 
-```sh
-python "$LOOPCTL" --project "$PROJECT" init --scope personal
-python "$LOOPCTL" --project "$PROJECT" validate
-python "$LOOPCTL" --project "$PROJECT" baseline
-```
+[`templates/`](../templates/) in the loop-orchestrator skill holds a valid example of every file and JSON shape; tests keep them in step with the validators.
 
-`init` is non-destructive and refuses an existing profile. Local visibility adds `/.loop/` to Git's local `info/exclude`, not the repository `.gitignore`. `--visibility shared` keeps profiles and feature documents shareable while locally excluding runs/baseline/lock files. In a non-Git directory it simply creates the hidden folder. Hidden means untracked/local by default, not encryption or access control.
+Visibility `local` (default) excludes all of `.loop/` from Git via `.git/info/exclude`. `shared` keeps profile and features shareable and excludes `runs/`, `baseline/`, `locks/`, `tasks/`. `validate` re-applies the excludes. Hidden means untracked, not encrypted.
 
-Checks are configured as argument arrays (no implicit shell). The helper executes configured programs with the current user's permissions; inspect commands during setup. `cwd` must resolve inside the workspace. Each check has a timeout. Missing required categories, failed programs, unavailable commands, and timeouts fail the gate. A zero exit code only means a command passed; setup/review must confirm it actually exercises relevant behavior.
+## Commands
 
-Brief and criteria files must live in the canonical project. For example, `.loop/features/invitations.md` and `.loop/features/invitations.criteria.json`. Criteria:
+All take `--project PROJECT`; run commands also take `--run ID`.
 
-```json
-[{"id":"AC-1","description":"An expired invitation cannot be accepted","required":true}]
-```
+| Command | Purpose |
+|---|---|
+| `init --scope work\|university\|personal [--visibility shared] [--agentic]` | Create profile from templates; refuses to overwrite |
+| `validate` | Check profile; repair Git excludes |
+| `settings [--init]` | Effective defaults, routing, versions; `--init` creates personal defaults. Works without a profile |
+| `baseline` | Run gates on the project root |
+| `task --provider github\|linear\|text --input FILE` | Save a task locally |
+| `feature-plan --input FILE` | Validate a multi-repo plan; print order and ready tasks |
+| `start --mode M (--feature DIR \| --brief F --criteria F \| --brief-text T --criterion C…)` | New run; options `--workspace`, `--max-rounds`, `--author-host`, `--unattended`. `--criteria` may name a package template (`templates/criteria-MODE.json`) |
+| `submit [--artifact P] [--author S] [--no-gates]` | Freeze candidate, open a round, run gates (code) |
+| `review [--kind acceptance] --report F\|-` | Submit a report for the current candidate |
+| `finish` | Judge the round; writes `completion` |
+| `deliver --reference R [--receipt F]` | Record delivery of a `ready` run |
+| `status` | Read state (lock-free) |
+| `check` | Re-run gates on the current candidate |
+| `round` | Same as `submit --no-gates` |
+| `worker --role R --host H --receipt F` | Import a host receipt |
+| `worker-launch --role R [--host codex\|claude] --prompt F [--model M] [--timeout S]` | Launch a CLI worker (code evaluators in a scratch worktree); record its session |
+| `decision --owner user\|agent --text T --basis B` | Decision ledger |
+| `resource --spec F` / `resource --cleanup` | Register / clean owned resources |
+| `absent --kind path\|docker-container\|docker-volume\|docker-network --name N [--root WORKSPACE]` | Exit 0 when verifiably gone; 1 when present or not verifiable |
+| `waive --criterion ID --reason T` | On the user's decision, accept a required criterion every current report marks `not_checked`; refused on unattended runs; re-opens judgment of the current candidate |
+| `block --reason T` · `pause` · `resume --reason T [--extra-rounds N]` · `invalidate --reason T` | Flow control |
 
-```sh
-python "$LOOPCTL" --project "$PROJECT" start --mode implementation --brief "$PROJECT/.loop/features/invitations.md" --criteria "$PROJECT/.loop/features/invitations.criteria.json" --workspace /path/to/feature-worktree --max-rounds 3
-python "$LOOPCTL" --project "$PROJECT" worker --run RUN_ID --role author --host native --receipt /path/to/actual-host-receipt.json
-python "$LOOPCTL" --project "$PROJECT" round --run RUN_ID --author AUTHOR_SESSION
-python "$LOOPCTL" --project "$PROJECT" check --run RUN_ID
-python "$LOOPCTL" --project "$PROJECT" review --run RUN_ID --kind acceptance --report /path/to/acceptance.json
-python "$LOOPCTL" --project "$PROJECT" review --run RUN_ID --report /path/to/review.json
-python "$LOOPCTL" --project "$PROJECT" finish --run RUN_ID
-```
+Exit codes: 0 ok; 1 a check or gate failed, or could not be verified (JSON on stdout); 2 refused (JSON `error` on stderr).
 
-For design/research/learning, use the appropriate mode and `round --artifact /path/to/artifact-bundle --author AUTHOR_SESSION`. Put the deliverable and its source/evidence ledger together in a dedicated folder; keep reports and run state outside it. Non-code modes require independent review, not software gates.
+## States
 
-Round means one candidate plus one independent review (and gates/acceptance for code). Author revision creates the next round. Three rounds means at most three candidate reviews, not an initial review plus three retries. An explicit `--max-rounds` overrides `profile.json.default_max_rounds`, whose default is three. Do not spend a review round for every search/tool call. Reviewer investigations within a round are bounded by the task's time/cost budget.
+| Status | Phase | Entered by | Left by |
+|---|---|---|---|
+| `active` | `needs_work` | `start`; `finish` with findings | `submit` |
+| `active` | `evaluating` | `submit`; acceptance report | `review`, `finish` |
+| `active` | `reviewed` | review report | `finish` |
+| `active` | `awaiting_evidence` | `finish` with something missing | supply it, `finish` |
+| `ready` | `accepted` | `finish` with everything passing | `deliver`, `invalidate`, `pause` |
+| `blocked` | kept | `finish` with a blocked verdict; `block` | `resume`; `waive` |
+| `exhausted` | `needs_work` | `finish` or `invalidate` on the last round | `resume --extra-rounds N`; `waive` |
+| `paused` | kept | `pause` | `resume` (restores prior status) |
+| `completed` | kept | `deliver` | — |
 
-Reports are immutable once submitted. Changes after a round starts invalidate that candidate's evaluation; make a new round after recording the previous findings. If evaluation was interrupted before a report or a ready candidate changed, use `invalidate --run ID --reason TEXT` to revoke that round explicitly, then start a fresh round. Invalidation still consumes a round and cannot revive old approval. Gate commands must not modify tracked source. Use read-only formatting checks, not format-in-place commands. Evidence is bound to the commit/hash; changing the work requires fresh evidence.
+## Completion
 
-`finish` returns `ready`, `active` with `needs_work` or `awaiting_evidence`, `blocked`, or `exhausted`. Its `completion` lists missing evidence and blockers. Missing reports/gates/cleanup wait in the same round, even the last round. An existing checker records `blocked`/`not_checked` when execution is unavailable. If the worker itself cannot be started, use `block --run ID --reason TEXT`; the coordinator records a capability blocker without impersonating a checker. Resume the unfinished evaluation when that capability returns. Only a complete failed evaluation exhausts the budget. Finish or explicitly invalidate the evaluation before starting a revision. `deliver --reference URL_OR_PATH` records delivery only from `ready`; implementation also requires `--pr-receipt` from `gh pr view --json url,state,isDraft,headRefOid`, matching an open non-draft PR at the accepted commit. For a partial draft at exhaustion, retain that status and store its reference in run-local notes. `status --run ID` reads state. `pause` prevents subsequent work commands. `resume --reason TEXT [--extra-rounds N]` preserves a paused evaluation or accepted candidate; only an exhausted run requires extra rounds. Resume requires a genuine user instruction; this script does not itself implement human authorization. Delivery/report metadata is bookkeeping, not a security boundary.
+- **Code** is `ready` when, at one commit, the gate passed (or the profile is gate-free with `no_gate_reason`), acceptance passed, code review passed, and every registered resource is cleaned.
+- **Other modes** need a passing review and cleaned resources.
+- A failed gate decides the round alone: `finish` stops waiting for acceptance and review reports.
+- A pass carries no failed or unchecked required criterion and no blocking finding. A criterion the user waived no longer counts as required; a report held back only by waived criteria counts as passing.
+- `completion.notes` reports a red gate, waivers, and whether the review is shown to have run on a different harness from the author.
+- In a round the acceptance checker and reviewer have different `reviewer_id`s; each round's reviewer is new to the run; nobody reviews their own candidate.
+- `review.require_different_host` / `require_different_model` (off by default) require the reviewer to be registered (`worker` or `worker-launch`) and the author's host/model known (registered, or `--author-host`).
+- Code delivery: `delivery.implementation: ready-pr` needs a receipt for an open, non-draft PR at the accepted commit — `gh pr view --json url,state,isDraft,headRefOid`, or `{url, open, draft, head_commit}` from any forge. `branch` needs `--reference BRANCH` whose head is the accepted commit.
 
-The profile and brief are copied at start. Mid-run project configuration edits do not weaken checks for that run. A deliberate change to requirements/profile should start a new run linked to the previous one, rather than silently replace its criteria. Task-specific source/time/output policy lives in the brief, never in global skill files.
+## Gates
 
-## Settings and ownership
+Checks are argv arrays (no shell), with `cwd` inside the workspace and a timeout. Kinds: `unit`, `integration`, `agent_eval`, `build`, `lint`, `other`. `gate_policy` marks which of unit/integration/agent_eval are required; an unrequired one carries a `reason`. A profile with no checks also needs `no_gate_reason`. Implementation runs refuse to start while a required kind has no check. Checks leave tracked files untouched (use check-only formatters). Exit zero proves only that the command passed; setup confirms each check exercises real behavior. Locks are per run, per workspace, and per named `resources` entry, so separate worktrees run gates concurrently.
 
-`profile.json` is the authority for structured configuration. `profile.md` is domain context only; `test-recipe.md` describes execution steps. The helper consumes checks, gate applicability, default round budget, agentic applicability, and review policy. It snapshots context paths, tracker policy, delivery policy, and `unattended` into run state for the orchestration skill to apply. Those fields do not pretend to automate external actions: the skill reads documents, decides questions versus declared defaults, authorizes tracker actions, and delivers output. Implementation delivery is always an accepted ready PR under the package contract; other output format/location comes from the task.
+## Settings precedence
 
-For a gate-free profile, mark categories inapplicable with reasons and set `no_gate_reason`. Required missing categories block implementation start; an explicitly inapplicable gate can satisfy completion while acceptance/review still apply. Commands execute finite checks with per-attempt logs. Per-run state locks allow independent runs; workspace/named-resource locks prevent conflicting gate execution. `status` is lock-free and observes atomic saved state. Windows uses `msvcrt` locks and process-tree termination; POSIX uses flock/process groups.
+Built-in < `~/.agent-loop/defaults.json` < `profile.json` (`default_max_rounds`, `review`, `hosts`) < command-line flags. `start` snapshots profile and brief; mid-run edits do not affect that run. Changed requirements mean a new run.
 
-Use [worker sessions](workers.md), [task/dependency intake](tasks.md), and [resources](resources.md) when applicable. Use `decision` for consequential user decisions and reversible agent assumptions. Existing v0.1 run evidence is read-only in v0.2: inspect it and start a linked new run instead of rewriting its history. Project profile version remains 1; add new settings through normal setup, preserving context and existing checks.
+## Versions
+
+`VERSION` (package) and `STATE_FORMAT` (saved run state) live in `scripts/loop_core.py`. A run is usable while its state format matches, so package upgrades that keep the format do not interrupt runs. v0.2 runs are format 1. Older runs stay readable via `status`; continue them by starting a linked new run.
 
 ## Scheduled research
 
-The scheduler invokes the entry skill explicitly. This package does not create schedules or invent delivery channels. Store each automation's prior successful report/cutoff under its own project/task identity. Advance that cutoff only after accepted delivery. Compare with the last successful run, not simply the last attempt. Corrections to earlier claims are reportable developments. If no prior report exists, declare the initial window from the task. Never borrow another project's history. An unanswered material ambiguity becomes a stated assumption, limited conclusion, or blocked result according to impact; do not wait indefinitely for a person in an unattended run.
+The scheduler invokes the entry skill with the task. Each automation keeps its last accepted report and cutoff under its own project; the cutoff advances only after accepted delivery; "what changed" compares with the last successful run.

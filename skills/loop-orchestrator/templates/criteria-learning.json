@@ -1,0 +1,6 @@
+[
+  {"id": "AC-1", "description": "Explanations, examples, and answers given to the learner are correct, checked against a source or by calculation.", "required": true},
+  {"id": "AC-2", "description": "The learner solved a new problem on the objective in their own attempt, without the worked solution in view.", "required": true},
+  {"id": "AC-3", "description": "The learner explained the central idea in their own words, including why it works.", "required": true},
+  {"id": "AC-4", "description": "Open misconceptions and next exercises are recorded in the progress notes.", "required": false}
+]

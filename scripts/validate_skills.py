@@ -22,7 +22,16 @@ def validate():
             policy = (directory / "agents/openai.yaml").read_text(encoding="utf-8")
             if "allow_implicit_invocation: false" not in policy or "disable-model-invocation: true" not in front[1]:
                 errors.append(f"{path}: explicit invocation policy missing")
+        body = front[2] if len(front) == 3 else ""
+        if directory.name != "loop-orchestrator" and len(re.findall(r"^\d+\. \*\*", body, re.M)) < 3:
+            errors.append(f"{path}: entry skills use numbered steps")
+        if len(re.findall(r"^\d+\. \*\*", body, re.M)) > body.count("Done when:"):
+            errors.append(f"{path}: every step needs a 'Done when:' line")
         for document in directory.rglob("*.md"):
+            # Installed skills see only skills/: name package files by link, never by bare path.
+            bare = re.findall(r"(?<![\[(/])`(?:templates|examples)/[^`]*`(?!\])", document.read_text(encoding="utf-8"))
+            if bare:
+                errors.append(f"{document}: bare package path {bare[0]}; use a relative link")
             for link in re.findall(r"\]\(([^)]+)\)", document.read_text(encoding="utf-8")):
                 if "://" not in link and not link.startswith("#"):
                     target = (document.parent / link.split("#")[0]).resolve()

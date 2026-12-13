@@ -9,10 +9,16 @@ from pathlib import Path
 import shutil
 import tempfile
 import sys
+import re
 import uuid
 
 MANIFEST = ".agent-loop-install.json"
 SOURCE = Path(__file__).resolve().parents[1] / "skills"
+
+
+def package_version():
+    text = (SOURCE / "loop-orchestrator/scripts/loop_core.py").read_text(encoding="utf-8")
+    return re.search(r'^VERSION = "([^"]+)"', text, re.M).group(1)
 
 
 def hashes(root):
@@ -82,7 +88,7 @@ def install(destinations, check=False, repair=False, uninstall=False, plan=False
                 changed.append((target, backup / name, existed))
                 if name in expected:
                     (stage / name).rename(target)
-        payload = json.dumps({"package": "agent-loop", "version": "0.2.0", "skills": expected}, indent=2) + "\n"
+        payload = json.dumps({"package": "agent-loop", "version": package_version(), "skills": expected}, indent=2) + "\n"
         for destination in destinations:
             if uninstall:
                 (destination / MANIFEST).unlink(missing_ok=True)

@@ -1,9 +1,11 @@
 # Working on agent-loop
 
-This repository supplies explicit Claude/Codex skills and a Python standard-library helper. Read docs/architecture.md before changing module boundaries. The orchestration skill owns workflow; runtime.md owns protocol details; role references own evaluation guidance. Link to authoritative instructions rather than duplicating them.
+Read `docs/architecture.md` before moving module boundaries.
 
-Keep private project facts, source materials, credentials, machine paths, and run histories out of tracked files. Global skills are procedures; project knowledge stays local. Preserve explicit invocation and identical managed content in both hosts.
+Each meaning has one home: the cycle in `loop-orchestrator/SKILL.md`, commands/states/settings in `references/runtime.md`, evaluator behavior in `references/roles/`, JSON shapes in `templates/` (tests check them against `loop_schema.py`), the version in `loop_core.py`. Link to the home instead of restating it. Skills are written as numbered steps, each ending in "Done when:".
 
-Use executable invariants for evidence freshness, transitions, budgets, installer ownership, and process isolation. Real worker receipts improve traceability but are not secure attestation. Do not claim behavioral quality from schema tests alone.
+Tracked files hold procedures only: private project facts, source materials, credentials, machine paths, and run history stay in each project's `.loop/`. All six skills keep explicit invocation and install identically into both hosts.
 
-Run `python -m unittest discover -s tests -v` and `python scripts/validate_skills.py`. Use isolated temporary workspaces for integration checks; automated tests need no model credentials. Windows, macOS, and Linux are supported.
+Mechanical rules (evidence freshness, transitions, budgets, installer ownership, process isolation) belong in code with tests. Behavior claims need a live pilot in `docs/pilots/`.
+
+Before committing: `python -m unittest discover -s tests -v` and `python scripts/validate_skills.py`. Tests use temporary workspaces and need no model credentials. Add a `CHANGELOG.md` entry; bump `STATE_FORMAT` only when saved run state changes shape.

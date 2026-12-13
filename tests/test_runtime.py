@@ -242,7 +242,7 @@ class RuntimeTests(unittest.TestCase):
         self.review()
         state = self.call("finish", "--run", self.run_id)
         self.assertEqual(state["phase"], "awaiting_evidence")
-        self.assertEqual(set(state["completion"]["missing"]), {"acceptance report", "gate result"})
+        self.assertEqual(set(state["completion"]["missing"]), {"acceptance report", "gate result (run `check`)"})
         self.call("check", "--run", self.run_id)
         self.review(kind="acceptance")
         self.assertEqual(self.call("finish", "--run", self.run_id)["status"], "ready")

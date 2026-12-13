@@ -1,0 +1,6 @@
+[
+  {"id": "AC-1", "description": "Requirements and non-goals are explicit, and each requirement maps to at least one observable acceptance criterion for implementation.", "required": true},
+  {"id": "AC-2", "description": "Each consequential decision compares at least two alternatives and states the consequences of the chosen one.", "required": true},
+  {"id": "AC-3", "description": "Every consequential decision has an ADR whose status (proposed/accepted) matches what the user decided.", "required": true},
+  {"id": "AC-4", "description": "The bundle includes brief.md and criteria.json that loop-run can start from.", "required": true}
+]

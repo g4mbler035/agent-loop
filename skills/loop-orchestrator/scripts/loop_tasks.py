@@ -20,7 +20,9 @@ def normalize(provider, value):
     return {"source": {"provider": provider, "id": str(identifier), "url": value["url"]}, "title": value["title"], "body": body or ""}
 
 
-def plan(value):
+def plan(value, base=None, allow_absolute=True):
+    """Validate a multi-repo plan. `project` is a path relative to `base` (the
+    coordinating project); absolute paths are refused when the plan is shared."""
     tasks = value.get("tasks") if isinstance(value, dict) else None
     if not isinstance(tasks, list) or not tasks:
         raise ValueError("Feature plan requires tasks")
@@ -30,8 +32,11 @@ def plan(value):
             raise ValueError("Task IDs must be unique and safe")
         if not all(isinstance(task.get(k), str) and task[k].strip() for k in ("project", "brief", "contract")):
             raise ValueError("Each task needs project, brief, and interface contract")
-        if not Path(task["project"]).is_absolute():
-            raise ValueError("Task project must be an absolute canonical root")
+        project = Path(task["project"])
+        if project.is_absolute() and not allow_absolute:
+            raise ValueError("Shared plans must use project paths relative to the coordinating project")
+        if not project.is_absolute() and base is None:
+            raise ValueError("Relative project paths need the coordinating project as base")
         deps = task.get("depends_on", [])
         if not isinstance(deps, list) or not all(isinstance(d, str) for d in deps):
             raise ValueError("depends_on must be an ID list")
@@ -50,4 +55,5 @@ def plan(value):
         remaining -= set(next_ids)
     accepted = {i for i, t in by_id.items() if t.get("status") in ("accepted", "delivered")}
     ready = [i for i in order if by_id[i].get("status", "pending") == "pending" and set(by_id[i].get("depends_on", [])) <= accepted]
-    return {"order": order, "ready": ready, "tasks": tasks}
+    resolved = {t["id"]: str((Path(base) / t["project"]).resolve() if base is not None else Path(t["project"])) for t in tasks}
+    return {"order": order, "ready": ready, "tasks": tasks, "resolved_projects": resolved}

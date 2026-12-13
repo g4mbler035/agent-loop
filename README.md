@@ -1,75 +1,67 @@
 # agent-loop
 
-Reusable skills for design, implementation, research, and learning. Install once for Claude and Codex; each repo, course, or research topic keeps a small local `.loop` profile.
+Skills for loops that check their own work: design, implementation, research, and learning. An author produces a candidate; independent evaluators (gates, an acceptance checker, a reviewer in a fresh session, by default on the other harness) judge it against fixed criteria; findings go back to the author for up to three rounds. Install once for Claude Code and Codex; each repo, course, or research topic keeps a small local `.loop/` profile.
 
-The orchestrator is a skill. It delegates authorship, collects independent evidence, and returns findings to the author until accepted or the task's budget is exhausted. Default: up to three review rounds, including the first; stop earlier when the evidence is sufficient.
+## Install
 
-## Install and start
-
-Requires Python 3.11+, macOS/Linux/Windows, and a host with tools and independent worker sessions. Code tasks also need Git and an authorized PR connector such as `gh`. Optional direct worker launch needs an authenticated Codex CLI. Installation and automated tests need no model keys.
+Python 3.11+ on macOS, Linux, or Windows. Code work also needs Git and a forge CLI such as `gh`. Optional worker launch needs Codex CLI or Claude Code.
 
 ```sh
-python scripts/install.py
-python scripts/install.py --check
+python scripts/install.py          # install or update both hosts
+python scripts/install.py --check  # verify both are identical
 ```
 
-Use `python3` if that is your Python command. The installer maintains identical managed files in `~/.claude/skills` and `~/.codex/skills`, preserving unrelated skills and instruction files. Start a fresh host session after updating cached skills.
+The six skills install as one package into `~/.claude/skills` and `~/.codex/skills`; they link to each other and need to stay together. Start a fresh session after updating.
 
-Invoke explicitly in your project (Claude `/loop-setup`, Codex `$loop-setup`, or the host's supported explicit invocation):
+## Use
 
-| Skill | Outcome |
+Invoke explicitly (Claude `/loop-setup`, Codex `$loop-setup`):
+
+| Skill | Gives you |
 |---|---|
-| `loop-setup` | Project profile, real gates and execution recipe, or specific setup gaps |
-| `loop-design` | Requirements, tradeoffs, ADRs and useful architecture views |
-| `loop-run` | Implementation evaluated through gates, observed acceptance, independent review, and a ready-for-review PR |
-| `loop-research` | Evidence-checked research on any subject, in the task's requested format |
-| `loop-learn` | Explanations, learner attempts, feedback, and checks of understanding |
+| `loop-setup` | Project profile, real gates, acceptance recipe, or the exact gaps |
+| `loop-design` | Requirements, ADRs, architecture views, and `criteria.json` for implementation |
+| `loop-run` | Implementation checked by gates, observed acceptance, and code review; ends in a ready-for-review PR |
+| `loop-research` | Evidence-checked research on any subject, in the format the task asks for |
+| `loop-learn` | Coaching with your own attempts, checked materials, and progress notes |
+| `loop-orchestrator` | The shared cycle the others follow; invoke to resume or inspect a run |
 
-The sixth skill, `loop-orchestrator`, coordinates these workflows and is also explicit-only. Builder/checker/reviewer contracts are supporting files, loaded only for the relevant role.
-
-## How work loops
-
-```mermaid
-flowchart TD
-  T[Task and project profile] --> A[Author creates candidate]
-  A --> E[Gates and independent evaluation]
-  E --> D{Evidence sufficient?}
-  D -->|Accepted| O[Task output or ready PR]
-  D -->|Findings and budget remains| A
-  D -->|Missing evidence| E
-  D -->|Blocked or exhausted| B[Preserve work and explain gaps]
-```
-
-For implementation, code review, runtime acceptance, and automated gates answer different questions. A pass requires all applicable evidence and cleanup at the same commit. Incomplete work remains draft; merging is the user's action. GitHub Issues, Linear tasks, and plain text share local task intake. Multi-repo tasks use a dependency plan and separate runs/PRs; same-repo stacked branches can use `gh-stack`.
-
-## Global procedures, local knowledge
-
-Global skills contain procedures, not private project facts. `.loop/profile.json` owns project settings and executable checks; `profile.md` contains domain explanations; `test-recipe.md` describes real acceptance execution. Briefs, decisions, receipts, evidence, and run history stay local by default through Git's `info/exclude`. Explicit sharing is available. Hidden files are not encrypted.
-
-Setup reuses existing tests. Creating or changing application/test code requires that scope in the task; missing gates are reported precisely. Research/learning folders use domain evidence standards instead of artificial code tests. Work, university, and personal knowledge stay separate.
-
-Agentic products get an assessment of eve's usefulness and a required agent-behavior evaluation gate. eve is not the universal code reviewer or mandatory loop controller. See [agentic setup](skills/loop-setup/references/agentic-projects.md).
-
-A scheduler can explicitly invoke a skill with subject, sources, time window, depth, budget, and destination. For example: “Use loop-research weekly to investigate new evidence about urban heat mitigation; compare with this task's previous successful report and write a two-page sourced summary.” The package does not create schedules or choose delivery channels.
-
-## Update, repair, remove
+Design hands off to implementation through `.loop/features/NAME/` (`brief.md` + `criteria.json`). Small tasks skip the files:
 
 ```sh
-python scripts/install.py --plan
-python scripts/install.py
-python scripts/install.py --repair
-python scripts/install.py --uninstall
+python loopctl.py --project . start --mode research --brief-text "Compare X and Y for Z" --criterion "Answers the question with cited evidence"
 ```
 
-Normal updates refuse edited/deleted managed files. `--plan` explains differences; `--repair` archives existing managed content before restoring the package. Backups are retained under each destination's `.agent-loop-backups/`. Uninstall removes only manifest-owned skills, with backups; edited files require `--repair`. Unmanaged collisions always stay untouched. Updating from v0.1 migrates the four reviewer skills into role references and removes their old managed copies.
+A scheduler can invoke `loop-research` with a task that names subject, sources, time window, budget, and destination; the package creates no schedules itself.
 
-## Development and evidence
+## Reviewer routing
+
+`python skills/loop-orchestrator/scripts/loopctl.py --project . settings --init` creates `~/.agent-loop/defaults.json`: round budget, and `review.routing`, which maps the author's harness to the reviewer's (default Claude ↔ Codex). Projects override in `profile.json`. Start runs with `--author-host` (a Claude Code subagent counts as `claude`) so routing can act; `finish` notes when a review was not cross-harness. `require_different_host` / `require_different_model` turn the preference into an enforced rule.
+
+Launched code evaluators work in a disposable worktree of the candidate commit. Claude Code evaluators run with an allowlist (read tools, read-only git, the project's checks) and cannot commit or push; Codex evaluators get a sandbox confined to that worktree.
+
+## Local by default
+
+`.loop/` is excluded from Git through `.git/info/exclude`; shared mode commits only profile and feature docs. Run evidence, saved issues, and logs stay local. Global skills carry procedures; project knowledge stays in its project. Hidden means untracked, not encrypted.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `skills/` | The six skills. Helper: `loop-orchestrator/scripts/`. Templates for every file and JSON shape: `loop-orchestrator/templates/` |
+| `examples/` | One worked brief + criteria per mode (repo only; default criteria per mode ship in `templates/`) |
+| `docs/architecture.md` | Module boundaries and design decisions |
+| `CHANGELOG.md` | Releases; the version lives in `loop_core.py` |
+
+## Develop
 
 ```sh
 python -m unittest discover -s tests -v
 python scripts/validate_skills.py
 ```
 
-CI covers Ubuntu, macOS, and Windows on Python 3.11 and 3.14. Tests exercise real temporary Git repos/worktrees, subprocess gates, concurrency, state transitions, task planning, and two-host installation. Synthetic review fixtures test bookkeeping, not reviewer accuracy. Live exercise outcomes are documented separately when performed.
+CI runs both on Ubuntu, macOS, and Windows with Python 3.11 and 3.14. Tests use real temporary Git repos, worktrees, and subprocesses with synthetic reports: they prove bookkeeping, not reviewer quality. Live pilots are recorded in `docs/pilots/`.
 
-Read [architecture](docs/architecture.md) for module boundaries and [runtime](skills/loop-orchestrator/references/runtime.md) for the authoritative protocol. v0.2 provides cooperative coordination, not secure attestation: imported session/PR receipts can be forged, and exit zero cannot prove test quality. The host remains responsible for authorization, truthful evidence, and actual independent workers. T3/Claude receipts are supported adapters; successful local helper tests do not imply every host/provider configuration has been exercised.
+## Limits
+
+Coordination is cooperative: receipts and reports are local files that a coordinator could forge, and a zero exit code says nothing about test quality. Multi-repo work is a validated checklist, not automation. Live Linear writes, gh-stack submission, and T3 workers are documented but not yet exercised.

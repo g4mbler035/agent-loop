@@ -1,25 +1,51 @@
-# Worker sessions
+# Workers and hosts
 
-Prefer native host subagents when available. Register the actual returned host receipt with:
+A **host** is the harness a worker runs in: `native` (a subagent of your own session), `codex` (Codex CLI), `claude` (Claude Code CLI), `t3` (a T3 Code thread). The model is a separate choice inside the host.
+
+## Choosing the reviewer
+
+`settings` shows `review.routing`, a map from author host to reviewer host. Default: `claude → codex`, `codex → claude`. Set your own in `~/.agent-loop/defaults.json` (template: [`templates/defaults.json`](../templates/defaults.json)) or per project under `review` in `profile.json`. Hosts without an adapter (`copilot`, `cursor`, any lowercase name) can be passed to `--author-host` and appear in routing as authors; their reviewer is launched on claude or codex, or run natively by you.
+
+Enforcement is opt-in: `review.require_different_host: true` refuses a review whose registered host equals the author's; `require_different_model: true` does the same for observed models. Leave them off where you cannot register workers.
+
+## Launching CLI workers
 
 ```sh
-python "$LOOPCTL" --project "$PROJECT" worker --run RUN_ID --role author --host native --receipt /path/to/host-receipt.json
+python LOOPCTL --project PROJECT worker-launch --run ID --role review --prompt packet.md [--host claude|codex] [--model M] [--timeout 900]
 ```
 
-The native adapter accepts the returned `task_name`; Claude JSON accepts `session_id`; T3 accepts `id`/`threadId` in the top object or `thread`; Codex JSONL reads a single `thread.started.thread_id`. Save actual tool output, not a hand-invented session. The same session cannot serve different roles. Review uses a fresh session each round. Acceptance and author sessions may continue their respective work across rounds.
+Without `--host`, a review or acceptance worker takes the routed host for the author's harness: the run's `--author-host`, or a registered author's host. A native author has no harness of its own, so `--author-host` names the parent's (a Claude Code subagent is `claude`); when it is unknown, `worker-launch` refuses instead of guessing.
 
-For a locally installed/authenticated Codex CLI, the helper can launch and capture a worker directly:
+The helper runs the CLI synchronously, saves its output and session under `.loop/runs/ID/workers/`, and registers it. Read `result.txt` there, validate the JSON report, and submit it with `review`. Code evaluators run in a **scratch worktree**: a detached worktree of the candidate commit, created for the launch and removed after it. A launch that leaves the candidate workspace changed is rejected.
 
-```sh
-python "$LOOPCTL" --project "$PROJECT" worker-launch --run RUN_ID --role review --prompt /path/to/reviewer-packet.md --model MODEL_ID --timeout 900
+| Access | Who | Codex | Claude Code |
+|---|---|---|---|
+| author | builder, researcher | `--sandbox workspace-write` in the workspace | `--permission-mode acceptEdits`, Edit/Write/Bash |
+| scratch | code reviewer, acceptance checker | `--sandbox workspace-write` in the scratch worktree (no network) | `--permission-mode dontAsk`; allowed: read/search tools, read-only git, `git checkout/stash/apply/revert --no-commit`, the profile's check commands; denied: Edit, Write, commit, push, remote, gh, rm |
+| read | non-code reviewer | `--sandbox read-only` | `dontAsk`; read/search tools and read-only git |
+
+`worker-launch` holds the run lock only to prepare and to register, so a reviewer and a checker for one run can launch in parallel. A candidate submitted while a worker runs voids that worker's output.
+
+Every launch also gets read access to `.loop/` (Claude `--add-dir`). After a code evaluator, the helper also compares every ref of the repository (branches, tags, stash) with the state before the launch, because worktree removal does not undo ref changes.
+
+### Preparing evaluators: `evaluation` in profile.json
+
+```json
+"evaluation": {
+  "scratch_copy": [".env"],
+  "scratch_setup": [["npm", "ci"]],
+  "acceptance_launch": true,
+  "acceptance_commands": [["docker", "compose"], ["curl"], ["npm", "run", "start"]],
+  "acceptance_network": true
+}
 ```
 
-This executes `codex exec --json --ephemeral` with read-only sandbox for reviewers/checkers and workspace-write for authors, captures output and the actual session ID, and registers it. Model calls incur normal provider usage. Read-only sandbox may prevent some integration checks: prefer native sessions with appropriate scoped tools when required. CLI sandbox support depends on the installed host/platform, independently of this helper's OS support. There is no daemon or scheduler.
+- `scratch_copy`: untracked files or folders copied from the workspace into each scratch worktree (config, `.env`). Copying `node_modules` or `.venv` works but is slow; prefer setup.
+- `scratch_setup`: argv commands the helper runs in the scratch worktree before the launch, with network, logs in the worker folder. A failure aborts the launch.
+- `acceptance_launch`: allows launching the acceptance checker. It needs `acceptance_commands`, the argv prefixes it may run besides the gates and `loopctl.py` (to register and clean resources). Codex gets `.loop/` writable and, with `acceptance_network`, network. Without this section, run the checker as a native subagent. The Claude allowlist is a guardrail on top of the disposable worktree, not a sandbox: a check command can still do whatever that command does. Extra flags per host: `hosts.HOST.extra_args` in defaults or profile. Model calls are billed to your subscription or API account. The observed model is read from the host's output (Claude: the `modelUsage` entry with the most output).
 
-The coordinator reads the returned output, validates public JSON reports, and submits them. The launcher is synchronous; externally stop the worker if the user pauses while it runs. Timeout terminates its process tree. Failed launches retain diagnostic logs and do not fabricate successful workers.
+## Native and other sessions
 
-For Claude, inspect local help and use `claude -p --output-format json --model MODEL_ID` with appropriate host permissions; import its returned session receipt. For T3, inspect `t3 thread start/send/show/list --help` and available MCP tool schemas, then capture actual thread metadata. Capabilities and JSON vary by host version. Source: [T3 outside agents](https://t3.codes/docs/outside-agents). The orchestrator remains the owner of the loop across hosts.
+Native subagents need no receipt: give each a distinct session name and use it as `reviewer_id` / `--author`. To record one anyway, save the host's returned JSON and import it: `worker --role R --host native|claude|t3 --receipt FILE` (`task_name` or `session_id`; Claude `session_id` and `modelUsage`; T3 `id`/`threadId`). One session never serves two roles.
 
-Set `review.require_different_model:true` only when the host provides observed model metadata for both author and reviewer. `--model` records requested intent separately; the helper does not invent an observed model when Codex events omit it. A strict policy blocks without evidence. Model diversity is recommended when available and within budget, but independent sessions remain required either way.
-
-Receipts improve auditability; local imported files can be forged. Even captured IDs do not prove quality or truthful evidence. Process review and actual observations remain necessary. This is not cryptographic attestation or enforcement against a malicious coordinator.
+Receipts make the process auditable; local files can be forged, and a captured ID says nothing about the quality of the work.

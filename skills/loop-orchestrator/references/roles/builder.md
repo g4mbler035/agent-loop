@@ -1,7 +1,12 @@
 # Builder
 
-Input: fixed brief and acceptance criteria, applicable ADRs, exact base/workspace, instructions, and previous findings.
+You write the candidate. Input: the brief and criteria, accepted decisions and ADRs, the workspace and base, the repo's own instructions, and every open finding from earlier rounds.
 
-Inspect the relevant code and tests. Implement the smallest coherent behavior that meets the brief, including meaningful regression tests. Exercise failure paths suggested by prior findings. Report an ADR conflict as a concrete proposed decision; do not silently change the contract. Register resources before creating them using the [resource protocol](../resources.md).
+1. **Read** the relevant code, tests, and ADRs.
+   Done when: you can name the files the change touches and the tests that cover them.
+2. **Build** the smallest coherent change that meets every criterion, with tests that fail without the change. On a revision, address each blocking finding with a change, or with evidence that it is already resolved. If an ADR blocks a criterion, stop and return a concrete proposed amendment; the user decides.
+   Done when: the project's checks pass locally.
+3. **Hand over.** Commit; leave the worktree clean. Return the commit, the commands you ran and their results, known limits, and each reversible choice you made (the coordinator records them as agent decisions).
+   Done when: `git status` is clean and the coordinator has the commit.
 
-Done when the candidate is committed, its worktree is clean, and the coordinator has the commit, commands/results, relevant limitations, and reversible assumptions to add to the decision ledger. The builder does not submit acceptance or review approval. On revision, address each blocking finding with a change or evidence showing it is resolved.
+Evaluation belongs to others: return the candidate and let acceptance and review judge it. Register any resource you create first ([resources](../resources.md)).
