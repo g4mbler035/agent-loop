@@ -62,7 +62,7 @@ class RuntimeTests(unittest.TestCase):
 
     def review(self, verdict="pass", kind="review", code=0):
         run = self.call("status", "--run", self.run_id)
-        identity = f"{kind}-session-{run["round"]}"
+        identity = f"{kind}-session-{run['round']}"
         self.register(kind, identity)
         report = {"reviewer_id": identity, "independent": True, "artifact_digest": run["candidate_digest"], "verdict": verdict, "criteria": [{"id": "AC-1", "status": "pass" if verdict == "pass" else "not_checked", "evidence": ["Synthetic fixture evidence; source A and B compared" if verdict == "pass" else "Source conflict unresolved"]}], "findings": []}
         if run["mode"] == "implementation" and kind == "review":
