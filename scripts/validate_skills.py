@@ -6,7 +6,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILLS = ROOT / "skills"
-PUBLIC = {"loop-setup", "loop-design", "loop-run", "loop-research", "loop-learn"}
+PUBLIC = {"loop-setup", "loop-design", "loop-run", "loop-research", "loop-learn", "loop-orchestrator"}
 
 
 def validate():
@@ -28,8 +28,8 @@ def validate():
                     target = (document.parent / link.split("#")[0]).resolve()
                     if not target.is_relative_to(SKILLS) or not target.exists():
                         errors.append(f"{document}: broken or unpackaged reference {link}")
-    if len(directories) != 10:
-        errors.append("Expected ten skill directories")
+    if len(directories) != 6:
+        errors.append("Expected six skill directories")
     return errors
 
 
@@ -38,4 +38,4 @@ if __name__ == "__main__":
     if errors:
         print("\n".join(errors), file=sys.stderr)
         sys.exit(1)
-    print("Validated ten skills, invocation policies, and packaged references.")
+    print("Validated six skills, invocation policies, and packaged references.")

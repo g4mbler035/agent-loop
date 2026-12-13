@@ -38,6 +38,6 @@ Return only a public review report, not private reasoning. The host provides the
 }
 ```
 
-Verdicts: `pass`, `revise`, `blocked`. Criterion status: `pass`, `fail`, `not_checked`. Include all original criterion IDs exactly once; each entry needs evidence, including an explanation for `not_checked`. Blocking findings prevent a pass. Advisory findings can remain only if they do not defeat a required criterion. Passing reports may have an empty findings list. Acceptance checkers use the same report shape with `--kind acceptance`.
+Verdicts: `pass`, `revise`, `blocked`. Criterion status: `pass`, `fail`, `not_checked`. For acceptance and non-code reviews, include all original criterion IDs exactly once; implementation code review uses `rubric` instead, with `correctness`, `architecture`, and `test_quality`. In both forms, each entry needs evidence, including an explanation for `not_checked`. Blocking findings prevent a pass. Advisory findings can remain only if they do not defeat a required criterion. Passing reports may have an empty findings list. Acceptance checkers use the same report shape with `--kind acceptance`.
 
-Reviewer independence is a real process property. The script only rejects the same claimed author/reviewer ID; it cannot prove that IDs are genuine or that evidence is correct.
+Reviewer independence is a real process property. The helper binds roles to registered host receipts, prevents session reuse between roles, and requires a fresh review session per round. It cannot prove that imported receipts are genuine or that evidence is correct. See [worker receipts](workers.md).
