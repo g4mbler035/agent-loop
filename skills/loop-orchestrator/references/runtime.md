@@ -83,7 +83,8 @@ Exit codes: 0 ok; 1 a check or gate failed, or could not be verified (JSON on st
 - **Code** is `ready` when, at one commit, the gate passed (or the profile is gate-free with `no_gate_reason`), acceptance passed, code review passed, and every registered resource is cleaned.
 - **Other modes** need a passing review and cleaned resources.
 - A red gate decides the round alone and spends no review round; `max_red_gates` in a row block the run (`red_gate`). Rounds count only complete failed evaluations (`spent`).
-- After a failed round, a passing round goes to `final_review`: one reviewer session that has not reviewed this run, full packet, same digest; the checker's passing report counts. A failed final review spends a round, its reviewer continues, and no second final review follows. A round-1 pass is ready at once.
+- After a failed round, a passing round goes to `final_review`: one reviewer session that has not reviewed this run, full packet, same digest; the checker's passing report counts. A failed final review spends a round, its reviewer continues, and no second final review follows; its commit cannot be submitted again until the user defers its blockers. A round-1 pass is ready at once.
+- A finding id names one finding: only the session that first raised it may raise it again. `review` refuses clashes; `--normalize` renames them.
 - A code review report passes when its verdict is `pass` or every blocking finding is deferred. Blocking findings name `fails` (rubric item or criterion), and code findings name `files`; every failed rubric item has a blocking finding. Acceptance reports carry the current `round`.
 - A pass carries no failed or unchecked required criterion and no blocking finding. A criterion the user waived no longer counts as required; a report held back only by waived criteria counts as passing.
 - `completion.notes` reports a red gate, waivers, and whether the review is shown to have run on a different harness from the author.

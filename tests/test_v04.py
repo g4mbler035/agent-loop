@@ -431,3 +431,79 @@ class ReviewRegressionTests(Feature):
         self.call("submit", "--feature", name)
         text = Path(self.call("round-packet", "--feature", name, "--role", "review")["packet"]).read_text()
         self.assertIn(f"fix range: {evaluated}..", text)
+
+
+class ReReviewRegressionTests(Feature):
+    """PR #7 second review."""
+    to_final = ReviewRegressionTests.to_final
+
+    def reject_final(self, name, worktree):
+        run = self.to_final(name, worktree)
+        self.call("review", "--feature", name, "--report", "-", stdin=self.code_review(run, "rev-final", [self.finding("F-1", files=("other.py",))]))
+        self.call("finish", "--feature", name)
+
+    def test_an_unchanged_rejected_commit_cannot_be_resubmitted(self):
+        name, worktree, run = self.feature(max_rounds=5)
+        self.reject_final(name, worktree)
+        self.assertIn("rejected this commit", self.call("submit", "--feature", name, code=2)["error"])
+        self.call("defer", "--feature", name, "--finding", "F-1", "--reason", "User: later")
+        self.assertEqual(self.call("finish", "--feature", name)["status"], "ready")
+
+    def test_normalized_ids_never_collide(self):
+        name, worktree, run = self.feature(max_rounds=5)
+        run = self.to_final(name, worktree)
+        report = self.code_review(run, "rev-final", [self.finding("R1-1", files=("a.py",)), self.finding("F3-1", files=("b.py",)), self.finding("F3-1", files=("c.py",))])
+        out = self.call("review", "--feature", name, "--report", "-", "--normalize", stdin=report)
+        ids = [line.split(" ")[0] for line in out["blocking"]]
+        self.assertEqual(len(set(ids)), 3, ids)
+        self.call("defer", "--feature", name, "--finding", ids[0], "--reason", "User: later")
+        self.assertNotEqual(self.call("finish", "--feature", name)["status"], "ready")
+
+    def test_cancel_keeps_a_recreated_checkout(self):
+        name, worktree, run = self.feature()
+        self.git("worktree", "remove", "--force", str(worktree))
+        self.git("branch", "-D", "hello")
+        self.git("worktree", "add", "-q", "-b", "hello", str(worktree))
+        (worktree / "mine.txt").write_text("uncommitted")
+        self.assertIn("recreated", self.call("cancel", "--feature", name, "--reason", "User: drop")["kept"])
+        self.assertTrue((worktree / "mine.txt").exists())
+        self.assertIn("hello", self.git("branch"))
+
+    def test_sweep_keeps_a_branch_checked_out_elsewhere(self):
+        name, worktree, run = self.feature()
+        self.commit(worktree)
+        head = subprocess.run(["git", "-C", str(worktree), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        self.git("worktree", "add", "-q", "--force", str(Path(self.temp.name) / "second"), "hello")
+        info = Path(self.temp.name) / "prs.json"
+        info.write_text(json.dumps({"hello": {"state": "MERGED", "headRefOid": head, "url": "u"}}))
+        out = subprocess.run([sys.executable, str(CLI), "--project", str(self.root), "sweep"], capture_output=True, text=True,
+                             env={**os.environ, "AGENT_LOOP_PR_INFO": str(info)})
+        self.assertIn("checked out in", json.loads(out.stdout)["swept"][0]["action"])
+        self.assertIn("hello", self.git("branch"))
+
+    def test_every_author_packet_render_keeps_the_redesign(self):
+        name, worktree, run = self.feature()
+        self.round(name, worktree, "rev-1", [self.finding("R1-1", design_concern="contradicts decision 2")], text="v = 1\n")
+        path = self.root / ".loop/features/hello/run/state.json"
+        state = json.loads(path.read_text())
+        state["sessions"]["author"] = "builder-1"
+        path.write_text(json.dumps(state))
+        self.call("checkpoint", "--feature", name, "--choice", "redesign", "--reason", "User: store a list")
+        for _ in range(2):
+            packet = self.call("round-packet", "--feature", name, "--role", "author")
+            self.assertIn("User: store a list", Path(packet["packet"]).read_text())
+
+    def test_finish_while_waiting_for_the_final_review(self):
+        name, worktree, run = self.feature(max_rounds=5)
+        run = self.to_final(name, worktree)
+        self.assertEqual(self.call("finish", "--feature", name)["phase"], "awaiting_evidence")
+        self.call("review", "--feature", name, "--report", "-", stdin=self.code_review(run, "rev-final"))
+        self.assertEqual(self.call("finish", "--feature", name)["status"], "ready")
+
+    def test_convert_refuses_to_overwrite_the_global_backup(self):
+        home = Path(os.environ["AGENT_LOOP_HOME"])
+        home.mkdir(parents=True, exist_ok=True)
+        (home / "defaults.json").write_text("{}")
+        (home / "defaults.json.bak").write_text("old")
+        self.assertEqual(self.call("convert", code=2)["reason"], "convert_conflict")
+        self.assertEqual((home / "defaults.json.bak").read_text(), "old")

@@ -130,6 +130,9 @@ def convert(state, user_home):
                 conflicts.append(f"features/{folder.name}: both {old} and {new}")
             if (folder / old).exists() and (backup / "features" / folder.name / old).exists():
                 conflicts.append(f"backup-0.3/features/{folder.name}/{old} already exists")
+    defaults = user_home / "defaults.json"
+    if defaults.exists() and not (user_home / "config.toml").exists() and (user_home / "defaults.json.bak").exists():
+        conflicts.append(f"{user_home / 'defaults.json.bak'} already exists")
     if conflicts:
         raise LoopError("convert changed nothing; resolve these first (keep the newer file, move the other away): " + "; ".join(conflicts), reason="convert_conflict")
     if legacy_layout(state):
@@ -154,7 +157,6 @@ def convert(state, user_home):
             shutil.copy2(brief, target / "brief.md")
             brief.rename(folder / "spec.md")
         done.append(f"features/{folder.name}")
-    defaults = user_home / "defaults.json"
     if defaults.exists() and not (user_home / "config.toml").exists():
         (user_home / "config.toml").write_text(toml_dumps(read_json(defaults), "# agent-loop global config (converted from defaults.json)"), encoding="utf-8")
         defaults.rename(user_home / "defaults.json.bak")

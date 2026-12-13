@@ -178,6 +178,12 @@ def current_round(directory, run):
     return path, candidate
 
 
+def awaiting_final(run):
+    """The current round waits for a final review; kept in state so polling,
+    imports and packets agree even after finish reports missing evidence."""
+    return bool(run["round"]) and run.get("final_pending") == run["round"]
+
+
 def require_active(run):
     if run["status"] != "active":
         raise LoopError(f'Run is {run["status"]}; it is not active')
@@ -311,6 +317,24 @@ def cmd_absent(ctx, args):
     return {"kind": args.kind, "name": args.name, "root": str(root), "absent": absent, "status": "pass" if absent else "fail"}
 
 
+def marker(worktree):
+    return Path(git(worktree, "rev-parse", "--path-format=absolute", "--git-dir")) / "agent-loop-owner"
+
+
+def owns(owner, worktree):
+    try:
+        found = marker(worktree)
+    except LoopError:
+        return False
+    return bool(owner.get("token")) and found.is_file() and found.read_text(encoding="utf-8").strip() == owner["token"]
+
+
+def checked_out_elsewhere(root, branch, except_path=None):
+    listing = git(root, "worktree", "list", "--porcelain").split("\n\n")
+    return [b.splitlines()[0][9:] for b in listing if f"branch refs/heads/{branch}" in b.splitlines()
+            and (except_path is None or Path(b.splitlines()[0][9:]).resolve() != Path(except_path).resolve())]
+
+
 def owner_file(state, name):
     return state / "worktrees" / ".owners" / f"{name}.json"
 
@@ -331,7 +355,11 @@ def cmd_worktree(ctx, args):
     fetched = subprocess.run(["git", "-C", str(root), "fetch", "--quiet", "origin", base], capture_output=True).returncode == 0
     start = "origin/" + base if fetched else base
     git(root, "worktree", "add", "-q", "-b", branch, str(folder), start)
-    write_json(owner_file(state, name), {"worktree": str(folder.resolve()), "branch": branch, "base": base, "at": now()})
+    token = uuid.uuid4().hex
+    # The marker lives in Git's private folder for this worktree, which Git
+    # deletes with the worktree: a checkout recreated at the same path lacks it.
+    marker(folder).write_text(token, encoding="utf-8")
+    write_json(owner_file(state, name), {"worktree": str(folder.resolve()), "branch": branch, "base": base, "token": token, "at": now()})
     return {"worktree": str(folder), "branch": branch, "base": start, "base_commit": git(folder, "rev-parse", "HEAD"),
             "next": f"start --mode implementation --feature {name} --workspace {folder} --author-host HOST"}
 
@@ -456,6 +484,9 @@ def begin_round(ctx, args):
         raise LoopError(f"{author} is registered as {run['workers'][author]['role']}, not author")
     host = run["workers"].get(author, {}).get("host") or run.get("author_host")
     candidate = snapshot(run)
+    if candidate["digest"] in rejected_open(run):
+        raise LoopError("The final review rejected this commit (" + ", ".join(rejected_open(run)[candidate["digest"]])
+                        + "). Commit a change, or the user defers those findings or accepts the run")
     previous_digest = run.get("evaluated_digest")
     run["candidate_digest"] = candidate["digest"]
     run["round"] += 1
@@ -505,7 +536,7 @@ def cmd_submit(ctx, args):
             return {"__return__": {**run, **result}}
         run["red_gates"] = 0
     needed = ["acceptance report", "review report"] if run["mode"] == "implementation" else ["review report"]
-    kind = "final review" if run["phase"] == "final_review" else "evaluation"
+    kind = "final review" if awaiting_final(run) else "evaluation"
     run["next"] = f"evaluate {address(run)} (launches {kind}), or commission {', '.join(needed)} for digest {run['candidate_digest']}, submit each with `review`, then `finish`"
     return {"__return__": {**run, **result}}
 
@@ -526,29 +557,39 @@ def final_reviewers(directory):
 
 
 ID_PREFIX = {"review": "R", "final-review": "F", "acceptance": "A"}
-MAY_REUSE = {"review": {"review", "final-review"}, "final-review": set(), "acceptance": {"acceptance"}}
 
 
 def unique_ids(directory, raw, name, number, normalize):
-    """A finding id names one finding in the run: a continuing reviewer may
-    re-raise its own ids; a final reviewer and the checker may not borrow others'."""
-    taken = {}
+    """A finding id names one finding in the run. Only the session that first
+    raised an id may raise it again (a continuing reviewer re-checking its own
+    finding); ids are unique within a report. Clashes are refused, or renamed
+    with --normalize to ids no report uses or reserves."""
+    findings = [f for f in (raw.get("findings") or [] if isinstance(raw, dict) else []) if isinstance(f, dict)]
+    me = raw.get("reviewer_id") if isinstance(raw, dict) else None
+    owners = {}
     for path in (directory / "rounds").glob("*/*.json"):
         if path.stem in ID_PREFIX:
-            for f in read_json(path).get("findings", []):
-                taken.setdefault(f["id"], set()).add(path.stem)
-    findings = raw.get("findings") if isinstance(raw, dict) else None
-    clashes = [f for f in findings or [] if isinstance(f, dict) and taken.get(f.get("id"), set()) - MAY_REUSE[name]]
+            report = read_json(path)
+            for f in report.get("findings", []):
+                owners.setdefault(f["id"], set()).add(report["reviewer_id"])
+    seen, clashes = set(), []
+    for finding in findings:
+        ident = finding.get("id")
+        if ident in seen or owners.get(ident, {me}) != {me}:
+            clashes.append(finding)
+        seen.add(ident)
     if clashes and not normalize:
-        raise LoopError("Finding ids already used by another report of this run: " + ", ".join(f["id"] for f in clashes) + "; rename them or pass --normalize")
-    used = set(taken)
-    for count, finding in enumerate(clashes, 1):
-        new = f"{ID_PREFIX[name]}{number}-{count}"
-        while new in used:
-            count += 100
+        raise LoopError("Finding ids already used by another session or twice in this report: " + ", ".join(str(f.get("id")) for f in clashes)
+                        + "; rename them or pass --normalize")
+    reserved = set(owners) | {f.get("id") for f in findings}
+    count = 0
+    for finding in clashes:
+        new = None
+        while new is None or new in reserved:
+            count += 1
             new = f"{ID_PREFIX[name]}{number}-{count}"
-        used.add(new)
-        raw.setdefault("normalized", []).append(f"id {finding['id']} -> {new} (used by another report)")
+        reserved.add(new)
+        raw.setdefault("normalized", []).append(f"id {finding.get('id')} -> {new} (already used)")
         finding["id"] = new
 
 
@@ -558,7 +599,7 @@ def cmd_review(ctx, args):
     round_dir, candidate = current_round(directory, run)
     if args.kind == "acceptance" and run["mode"] != "implementation":
         raise LoopError("Acceptance reports are specific to implementation")
-    final = args.kind == "review" and run["phase"] == "final_review"
+    final = args.kind == "review" and awaiting_final(run)
     target = round_dir / ("final-review.json" if final else f"{args.kind}.json")
     if target.exists():
         raise LoopError("A submitted report is immutable; revise in a new round")
@@ -600,7 +641,7 @@ def cmd_review(ctx, args):
     write_json(target, report)
     if args.kind in ("review", "acceptance") and not final:
         run.setdefault("sessions", {}).setdefault(args.kind, report["reviewer_id"])
-    run["phase"] = "final_review" if final else "reviewed" if args.kind == "review" else run["phase"] if run["phase"] == "final_review" else "evaluating"
+    run["phase"] = "final_review" if final or awaiting_final(run) and args.kind == "acceptance" else "reviewed" if args.kind == "review" else "evaluating"
     blocking = [f"{f['id']} ({f.get('fails', '')}): {f['requested_change'][:120]}" for f in report["findings"] if f["severity"] == "blocking"]
     return {"__return__": {"report": str(target), "verdict": report["verdict"], "blocking": blocking,
                            "advisory": sum(f["severity"] == "advisory" for f in report["findings"]), "normalized": report.get("normalized", [])}}
@@ -656,13 +697,19 @@ def checkpoint_reason(directory, run, reports, candidate):
     return None
 
 
+def rejected_open(run):
+    """Commits a final review rejected, with blockers the user has not deferred."""
+    deferred = run.get("deferred", {})
+    return {d: [i for i in ids if i not in deferred] for d, ids in run.get("rejected", {}).items() if any(i not in deferred for i in ids)}
+
+
 def cmd_finish(ctx, args):
     directory, run = ctx["directory"], ctx["run"]
     require_active(run)
     round_dir, candidate = current_round(directory, run)
     code = run["mode"] == "implementation"
     # A final review stays authoritative for its candidate, even after it failed.
-    final = run["phase"] == "final_review" or (round_dir / "final-review.json").exists()
+    final = awaiting_final(run) or (round_dir / "final-review.json").exists()
     names = (["final-review"] if final else ["review"]) + (["acceptance"] if code else [])
     reports = {name: read_json(round_dir / f"{name}.json") if (round_dir / f"{name}.json").exists() else {} for name in names}
     verdicts = {name: report_passes(report, run, code and name != "acceptance", name) for name, report in reports.items()}
@@ -707,13 +754,18 @@ def cmd_finish(ctx, args):
     blocked = any(r.get("verdict") == "blocked" for r in reports.values())
     if passed or not blocked:
         run["evaluated_digest"] = run["candidate_digest"]
+    if passed and run["candidate_digest"] in rejected_open(run):
+        passed = False
+        run["completion"]["blockers"].append("the final review rejected this commit: " + ", ".join(rejected_open(run)[run["candidate_digest"]]))
     if passed:
         if code and run["spent"] > 0 and not final and not run.get("final_done"):
             run["phase"] = "final_review"
+            run["final_pending"] = run["round"]
             run["completion"]["next_action"] = "final review: an unused reviewer session with the full packet at the same digest (round-packet --role review)"
             return None
         if final:
             run["final_done"] = True
+            run.pop("final_pending", None)
         run.update(status="ready", phase="accepted")
         run["completion"]["next_action"] = "deliver"
         return None
@@ -729,6 +781,8 @@ def cmd_finish(ctx, args):
         # The final reviewer continues; the next pass needs no second final review.
         run["sessions"]["review"] = reports["final-review"]["reviewer_id"]
         run["final_done"] = True
+        run.pop("final_pending", None)
+        run.setdefault("rejected", {})[run["candidate_digest"]] = [f["id"] for f in reports["final-review"]["findings"] if f["severity"] == "blocking"]
     reason = checkpoint_reason(directory, run, reports, candidate)
     if reason and run.get("unattended") and run["review_policy"].get("checkpoint", {}).get("unattended", "block") == "continue":
         notes.append(f"checkpoint skipped (unattended continue): {reason['trigger']}")
@@ -770,6 +824,7 @@ def cmd_checkpoint(ctx, args):
     elif args.choice == "redesign":
         run["sessions"] = {k: v for k, v in run.get("sessions", {}).items() if k == "author"}
         run["final_done"] = False
+        run.pop("final_pending", None)
     if args.extra_rounds:
         if args.choice != "redesign" or run["max_rounds"] + args.extra_rounds > 100:
             raise LoopError("--extra-rounds goes with redesign, up to 100 rounds in all")
@@ -852,7 +907,7 @@ def write_review_log(directory, run):
 # ------------------------------------------------------------------ packets ---
 
 def round_kind(directory, run, role):
-    if run["phase"] == "final_review" and role == "review":
+    if awaiting_final(run) and role == "review":
         return "final"
     if run["mode"] != "implementation" or not run.get("judged") or role not in run.get("sessions", {}):
         return "first"
@@ -882,11 +937,11 @@ def build_packet(ctx, role, full=False):
         if recipe:
             parts += ["", "## Test recipe", toml_dumps(recipe).strip()]
     else:
-        seen = run.get("decisions_sent", {}).get(role, len(run["decisions"]))
-        new = [d for d in run["decisions"][seen:] if d["owner"] == "user" or role == "author"]
+        judged = sorted(int(n) for n in run.get("judged", {}))
+        since = read_json(directory / "rounds" / str(judged[-1]) / "candidate.json")["at"] if judged else ""
+        new = [d for d in run["decisions"] if d["at"] >= since and (d["owner"] == "user" or role == "author")]
         if new:
-            parts += ["", "## New decisions since your last packet"] + [f"- ({d['owner']}) {d['decision']}: {d['basis']}" for d in new]
-    run.setdefault("decisions_sent", {})[role] = len(run["decisions"])
+            parts += ["", "## Decisions since the last evaluated candidate"] + [f"- ({d['owner']}) {d['decision']}: {d['basis']}" for d in new]
     parts += ["", "## Candidate", f"- workspace: {run['workspace']}"] + ([f"- artifact: {run['artifact']}"] if run.get("artifact") else [])
     if run["round"]:
         parts += [f"- digest: {run.get('candidate_digest')}", f"- previous digest: {candidate.get('previous_digest')}"]
@@ -1027,7 +1082,7 @@ def prepare_launch(ctx, args):
     if host not in LAUNCHABLE:
         raise LoopError(f"Workers can be launched on {' or '.join(LAUNCHABLE)} only; run {host} workers yourself and import their receipt")
     code = run["mode"] == "implementation"
-    final = run["phase"] == "final_review" and args.role == "review"
+    final = awaiting_final(run) and args.role == "review"
     session = None if final or getattr(args, "fresh", False) or not code else run.get("sessions", {}).get(args.role)
     if session and run["workers"].get(session, {}).get("host") != host:
         session = None
@@ -1103,7 +1158,7 @@ def worker_launch(ctx, args, lock_root, load):
         ctx["directory"], ctx["run"] = load()
         plan = prepare_launch(ctx, args)
         full = build_packet(ctx, args.role, full=True)[0]
-        if not plan["resume"] and getattr(args, "packet_kind", None) == "continued":
+        if not plan["resume"] and round_kind(ctx["directory"], ctx["run"], args.role) == "continued":
             prompt = full  # A fresh session needs the whole packet, not a delta.
         plan["full_prompt"] = full
     destination = ctx["directory"] / "workers" / uuid.uuid4().hex[:12]
@@ -1118,7 +1173,7 @@ def worker_launch(ctx, args, lock_root, load):
         if plan.get("candidate") and run.get("candidate_digest") != plan["candidate"]["digest"]:
             raise LoopError("A new candidate was submitted while the worker ran; its output belongs to the old one")
         register(run, record, args.role)
-        if args.role != "review" or run["phase"] != "final_review":
+        if args.role != "review" or not awaiting_final(run):
             run.setdefault("sessions", {})[args.role] = record["session_id"]
         save_run(directory, run)
         return {**run, "launched": {"session_id": record["session_id"], "host": record["host"], "resumed": bool(plan["resume"]) and not record.get("fallback"),
@@ -1133,7 +1188,7 @@ def cmd_evaluate(ctx, args, lock_root, load):
         run = ctx["run"]
         require_active(run)
         profile = read_json(ctx["directory"] / "profile.json")
-        roles = ["review"] + (["acceptance"] if run["mode"] == "implementation" and run["phase"] != "final_review"
+        roles = ["review"] + (["acceptance"] if run["mode"] == "implementation" and not awaiting_final(run)
                               and profile.get("evaluation", {}).get("acceptance_launch") else [])
         packets, kinds = {}, {}
         for role in roles:
@@ -1142,7 +1197,6 @@ def cmd_evaluate(ctx, args, lock_root, load):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(text, encoding="utf-8")
             packets[role] = target
-        save_run(ctx["directory"], run)
 
     def one(role):
         launch_args = argparse.Namespace(role=role, host=None, prompt=str(packets[role]), model=args.model, timeout=args.timeout, fresh=False, packet_kind=kinds[role])
@@ -1161,7 +1215,7 @@ def cmd_evaluate(ctx, args, lock_root, load):
         summary[role] = {"verdict": out["verdict"], "blocking": out["blocking"], "resumed": record["resumed"], "fallback": record["fallback"]}
     with locked(lock_root, wait=60):
         ctx["directory"], ctx["run"] = load()
-        if "acceptance" not in roles and run["mode"] == "implementation" and ctx["run"]["phase"] != "final_review":
+        if "acceptance" not in roles and run["mode"] == "implementation" and not awaiting_final(ctx["run"]):
             summary["acceptance"] = "not launched: run the checker as a native subagent with round-packet --role acceptance, submit with review --kind acceptance, then finish"
         else:
             cmd_finish(ctx, args)
@@ -1330,9 +1384,11 @@ def cmd_cancel(ctx, args):
     branch = owner.get("branch")
     base = ctx["profile"].get("base_branch") or owner.get("base")
     owned = bool(owner) and Path(owner["worktree"]).resolve() == workspace and workspace != root.resolve() and branch and branch != base
-    if owned and workspace.exists():
+    if owned:
+        owned = workspace.exists() and owns(owner, workspace)
+    if owned:
         try:
-            owned = git(workspace, "rev-parse", "--abbrev-ref", "HEAD") == branch
+            owned = git(workspace, "rev-parse", "--abbrev-ref", "HEAD") == branch and not checked_out_elsewhere(root, branch, workspace)
         except LoopError:
             owned = False
     remote = None
@@ -1349,11 +1405,10 @@ def cmd_cancel(ctx, args):
     remove_scratch(state, run)
     report = {"cancelled": run["feature"], "reason": args.reason}
     if not owned:
-        report["kept"] = f"worktree {workspace} and its branch: not created by `worktree` for this feature (or moved since)"
+        report["kept"] = f"worktree {workspace} and its branch: not created by `worktree` for this feature, recreated since, or in use elsewhere"
     else:
-        if workspace.exists():
-            git(root, "worktree", "remove", "--force", str(workspace))
-            report["worktree_removed"] = str(workspace)
+        git(root, "worktree", "remove", "--force", str(workspace))
+        report["worktree_removed"] = str(workspace)
         if subprocess.run(["git", "-C", str(root), "branch", "-D", branch], capture_output=True).returncode == 0:
             report["branch_deleted"] = branch
         if remote:
@@ -1407,7 +1462,10 @@ def cmd_sweep(ctx, args):
             continue
         actions = ["worktree removed"]
         tip = subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "--quiet", "refs/heads/" + branch], capture_output=True, text=True).stdout.strip()
-        if tip and tip == info.get("headRefOid"):
+        elsewhere = checked_out_elsewhere(root, branch) if tip else []
+        if elsewhere:
+            actions.append("local branch kept: checked out in " + ", ".join(elsewhere))
+        elif tip and tip == info.get("headRefOid"):
             # Conditional: a branch advanced since inspection is kept.
             if subprocess.run(["git", "-C", str(root), "update-ref", "-d", "refs/heads/" + branch, tip], capture_output=True).returncode == 0:
                 actions.append("local branch deleted")
