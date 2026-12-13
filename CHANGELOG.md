@@ -4,6 +4,59 @@ Package version lives in `skills/loop-orchestrator/scripts/loop_core.py`
 (`VERSION`). Run state has its own `STATE_FORMAT`; a release that keeps the
 format leaves active runs usable.
 
+## 0.4.0
+
+Rounds that converge, one config file, and cleanup after merge. From a
+six-round pilot (24 real defects) and the design review on issue #6.
+
+- **Config in TOML.** `~/.agent-loop/config.toml` (global) and
+  `.loop/config.toml` (project) replace `defaults.json`, `profile.json`,
+  `profile.md` and `test-recipe.md` (`[context] notes`, `[recipe]`). Read with
+  the standard library's `tomllib`; no dependencies. `settings` shows each value
+  with its layer: built-in, global, project, feature, flag. `convert` moves a
+  0.3 project and keeps backups in `.loop/backup-0.3/`.
+- **Features own their runs.** A feature folder holds `spec.md` (was
+  `brief.md`) and `feature.toml` (criteria, `max_rounds`, overrides). Its run
+  lives in `features/NAME/run/`; earlier runs move to `history/`. Commands take
+  `--feature NAME`. `--spec`/`--spec-text` replace `--brief`/`--brief-text`,
+  which stay as aliases for this release.
+- **Worktrees inside the project.** `worktree --feature NAME` creates
+  `.loop/worktrees/NAME` from `origin/<base_branch>`. `sweep` removes the
+  worktree and branches of a merged PR. `cancel` (user-only) deletes the
+  worktree, run and branch and keeps the spec.
+- **Sessions continue.** Builder, reviewer and checker keep one session for the
+  whole implementation run (`codex exec resume`, `claude --resume`), in a
+  stable scratch checkout per role. Later rounds get a delta packet and report
+  only what breaks something outside the fix. A failed resume falls back to a
+  fresh session with the full packet.
+- **Final review.** After a failed round, a passing round gets one review by a
+  session that has not reviewed the run. If it fails, that reviewer continues
+  and no second final review follows. A round-1 pass is ready at once.
+- **Design checkpoint.** A blocking finding with a `design_concern`, or a new
+  blocking finding in a file the last fix changed, stops the run at
+  `checkpoint`; the user answers `continue`, `redesign` or `narrow`.
+- **Follow-ups and acceptance.** Findings name `fails` and `files`, and may
+  propose `follow_up`; only the user `defer`s. `accept` delivers an unfinished
+  run with open findings, labelled, after a green gate.
+- **Budget.** A red gate spends no review round; `max_red_gates` in a row
+  block the run. A blocked verdict spends no round.
+- **Coordinator commands and token budget.** `evaluate` launches both
+  evaluators in parallel, imports their reports and finishes. `round-packet`
+  writes packets from state. `decision --file`, `label`, and `review
+  --normalize` (fails closed on unknown severities, never changes a verdict).
+  Commands print a short summary; `--full` prints the state. Evaluators read
+  only their packet, not `.loop/`.
+- **Fixes.** The ref guard watches every ref except remote-tracking refs and
+  `evaluation.ignore_refs`. `review --host` records a declared reviewer
+  harness. `base_branch` is detected. `created_by_run` checks are pending at
+  baseline; `changed_only` lint checks get `{files}`. Setup lists only
+  instruction files that exist.
+- **Not yet piloted live:** continued sessions with real Codex and Claude
+  resumes, the checkpoint triggers, and the token savings are tested with
+  synthetic runs only. Reports are not yet constrained by the CLIs' JSON-schema
+  flags.
+- `STATE_FORMAT` is 2. Runs started on 0.3 are read-only; start a new run.
+
 ## 0.3.1
 
 - Review log: after every `finish` the coordinator records one line per

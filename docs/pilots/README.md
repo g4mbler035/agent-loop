@@ -5,6 +5,7 @@ what it did not; automated tests cover bookkeeping only.
 
 | Date | Version | Mode | Task | Outcome | Not exercised |
 |---|---|---|---|---|---|
+| 2026-12-12 | 0.3.1 | implementation | pipeline-lab feature, real repository, Codex reviewer of a Claude builder ([record](2026-12-12-implementation-pipeline-lab.md)) | Ready after 6 rounds; 24 real defects found by review | Checkpoint, continued sessions, follow-ups (added in 0.4 from this run) |
 | 2026-12-12 | 0.2.0 | implementation | CSV deduplication CLI in a temporary repo | `ready` in round 1: 9 unit + 8 integration tests, 30 acceptance probes over 6 criteria, 12 review probes; native receipts; cleanup verified | Revision round, PR delivery, cross-harness review |
 
 ## Pending

@@ -6,9 +6,9 @@ disable-model-invocation: true
 
 Research mode of the [orchestrator cycle](../loop-orchestrator/SKILL.md); read it first. The task owns subject, purpose, audience, depth, time window, permitted sources, output format and location, and effort. A research project can be a plain folder. Default criteria: [`templates/criteria-research.json`](../loop-orchestrator/templates/criteria-research.json); the task adds its own.
 
-1. **Brief.** Turn the task into a brief and fixed criteria ([`templates/brief.md`](../loop-orchestrator/templates/brief.md), [`templates/criteria.json`](../loop-orchestrator/templates/criteria.json)). Interactive: ask about material unknowns once, together. Unattended: proceed on the task and profile, record each assumption with `decision --owner agent`, and return a bounded or blocked result when an ambiguity would invalidate the answer.
+1. **Brief.** Turn the task into a brief and fixed criteria ([`templates/spec.md`](../loop-orchestrator/templates/spec.md), [`templates/feature.toml`](../loop-orchestrator/templates/feature.toml)). Interactive: ask about material unknowns once, together. Unattended: proceed on the task and profile, record each assumption with `decision --owner agent`, and return a bounded or blocked result when an ambiguity would invalidate the answer.
    Done when: each criterion says what a sufficient answer looks like for this question.
-2. **Start.** `start --mode research --brief FILE --criteria FILE` (or `--brief-text`/`--criterion`). Choose an artifact folder outside `.loop/runs` for the report and its ledger.
+2. **Start.** `start --mode research --spec FILE --criteria FILE` (or `--spec-text`/`--criterion`). Choose an artifact folder outside `.loop/runs` for the report and its ledger.
    Done when: a run id and artifact folder exist.
 3. **Research.** Commission a researcher with the brief, criteria, supplied materials, and open findings. The researcher:
    - starts from supplied materials, follows their references, and adds sources unless the task restricts them;

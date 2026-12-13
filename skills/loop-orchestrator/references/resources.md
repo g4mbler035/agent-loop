@@ -15,4 +15,4 @@ Everything a run creates — containers, volumes, networks, processes, scratch f
 
 The registry knows only what was registered. The acceptance checker compares what actually exists (`docker ps -a`, the scratch folder) against it.
 
-Gate checks that share something outside the run declare `"resources": ["shared-test-db"]` in `profile.json`; checks naming the same lock in one project run one at a time, failing fast with a busy message to retry. Per-run resources avoid the contention entirely.
+Gate checks that share something outside the run declare `"resources": ["shared-test-db"]` in `.loop/config.toml`; checks naming the same lock in one project run one at a time, failing fast with a busy message to retry. Per-run resources avoid the contention entirely.
