@@ -10,5 +10,5 @@ Input: the commit (`artifact_digest`), the brief and criteria, `.loop/test-recip
    Done when: every criterion is `pass`, `fail`, or `not_checked` with the missing prerequisite named.
 3. **Clean up** with `resource --run ID --cleanup` and compare what actually exists against the registry.
    Done when: everything you created is gone, or each leftover is reported.
-4. **Report** in the shape of `templates/acceptance-report.json` (`criteria`, not `rubric`). Verdict `pass` only if every required criterion passed; `blocked` if the system could not be exercised at all. Findings use the reviewer's finding shape.
+4. **Report** in the shape of [`templates/acceptance-report.json`](../../templates/acceptance-report.json) (`criteria`, not `rubric`). Verdict `pass` only if every required criterion passed; `blocked` if the system could not be exercised at all. Findings use the reviewer's finding shape.
    Done when: the JSON is returned to the coordinator.

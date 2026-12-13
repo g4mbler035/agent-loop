@@ -22,7 +22,7 @@ class Project(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         home = Path(self.temp.name) / "home"
-        patcher = mock.patch.dict(os.environ, {"AGENT_LOOP_HOME": str(home / "defaults.json")})
+        patcher = mock.patch.dict(os.environ, {"AGENT_LOOP_HOME": str(home)})
         patcher.start()
         self.addCleanup(patcher.stop)
         self.root = Path(self.temp.name) / "project"
@@ -197,7 +197,7 @@ class ResourceTests(Project):
 
 class RoutingTests(Project):
     def test_personal_defaults_and_profile_override(self):
-        defaults = Path(os.environ["AGENT_LOOP_HOME"])
+        defaults = Path(os.environ["AGENT_LOOP_HOME"]) / "defaults.json"
         defaults.parent.mkdir(parents=True)
         defaults.write_text(json.dumps({"default_max_rounds": 4, "review": {"routing": {"claude": "codex", "copilot": "claude"}}}))
         path, profile = self.init()

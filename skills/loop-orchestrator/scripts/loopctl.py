@@ -18,7 +18,7 @@ import tempfile
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from loop_core import (LoopError, MODES, STATE_FORMAT, VERSION, digest, effective_settings, git, inside, locked,  # noqa: E402
+from loop_core import (LoopError, MODES, STATE_FORMAT, TEMPLATES, VERSION, digest, effective_settings, git, inside, locked,  # noqa: E402
                        now, read_json, template, user_defaults_path, write_json)
 from loop_schema import (delivery_receipt, inline_criteria, validate_criteria, validate_profile,  # noqa: E402,F401
                          validate_review)
@@ -171,7 +171,12 @@ def cmd_validate(ctx, args):
 
 
 def cmd_settings(ctx, args):
-    return {"settings": effective_settings(ctx["profile"]), "personal_defaults": str(user_defaults_path()), "version": VERSION, "state_format": STATE_FORMAT}
+    path = user_defaults_path()
+    created = bool(args.init) and not path.exists()
+    if created:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(template("defaults.json"), encoding="utf-8")
+    return {"created": created, "settings": effective_settings(ctx.get("profile")), "personal_defaults": str(user_defaults_path()), "version": VERSION, "state_format": STATE_FORMAT}
 
 
 def cmd_baseline(ctx, args):
@@ -213,6 +218,14 @@ def cmd_absent(ctx, args):
     return {"kind": args.kind, "name": args.name, "root": str(root), "absent": absent, "status": "pass" if absent else "fail"}
 
 
+def criteria_file(path, root):
+    """Criteria come from the project, or from the package's default templates."""
+    resolved = Path(path).resolve()
+    if resolved.is_relative_to(TEMPLATES.resolve()):
+        return read_json(resolved)
+    return read_json(inside(path, root))
+
+
 def resolve_brief(args, root):
     if args.feature:
         folder = inside(args.feature, root)
@@ -227,7 +240,7 @@ def resolve_brief(args, root):
     else:
         raise LoopError("Give --feature DIR, --brief FILE, or --brief-text TEXT")
     if args.criteria:
-        return brief_bytes, validate_criteria(read_json(inside(args.criteria, root)))
+        return brief_bytes, validate_criteria(criteria_file(args.criteria, root))
     if args.criterion:
         return brief_bytes, inline_criteria(args.criterion)
     raise LoopError("Give --criteria FILE or one or more --criterion TEXT")
@@ -643,6 +656,8 @@ def execute(args):
     with locked(lock_root):
         if args.command == "init":
             return cmd_init(ctx, args)
+        if args.command == "settings" and not (state / "profile.json").exists():
+            return cmd_settings(ctx, args)  # Personal defaults need no project profile.
         ctx["profile"] = validate_profile(read_json(state / "profile.json"))
         if args.command in PROJECT_COMMANDS:
             return PROJECT_COMMANDS[args.command](ctx, args)
@@ -668,7 +683,8 @@ def parser():
     init.add_argument("--visibility", choices=("local", "shared"), default="local")
     init.add_argument("--agentic", action="store_true")
     sub.add_parser("validate", help="Validate the profile and repair Git excludes")
-    sub.add_parser("settings", help="Show effective defaults, routing, and versions")
+    settings = sub.add_parser("settings", help="Show effective defaults, routing, and versions")
+    settings.add_argument("--init", action="store_true", help="Create ~/.agent-loop/defaults.json from the template if missing")
     sub.add_parser("baseline", help="Run gates on the project root")
     task = sub.add_parser("task", help="Save a GitHub/Linear/plain-text task locally")
     task.add_argument("--provider", choices=("text", "github", "linear"), required=True)

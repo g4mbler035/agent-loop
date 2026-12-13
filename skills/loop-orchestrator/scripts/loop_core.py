@@ -105,9 +105,14 @@ BUILTIN_DEFAULTS = {
 }
 
 
-def user_defaults_path():
+def user_home():
+    """Folder for personal agent-loop files; AGENT_LOOP_HOME overrides it."""
     base = os.environ.get("AGENT_LOOP_HOME")
-    return Path(base) if base else Path.home() / ".agent-loop" / "defaults.json"
+    return Path(base) if base else Path.home() / ".agent-loop"
+
+
+def user_defaults_path():
+    return user_home() / "defaults.json"
 
 
 def merge(base, override):

@@ -36,7 +36,9 @@ A scheduler can invoke `loop-research` with a task that names subject, sources, 
 
 ## Reviewer routing
 
-`~/.agent-loop/defaults.json` (copy `skills/loop-orchestrator/templates/defaults.json`) holds your defaults: round budget, and `review.routing`, which maps the author's host to the reviewer's (default Claude ↔ Codex). Projects override in `profile.json`. `require_different_host` / `require_different_model` turn the preference into an enforced rule.
+`python skills/loop-orchestrator/scripts/loopctl.py --project . settings --init` creates `~/.agent-loop/defaults.json`: round budget, and `review.routing`, which maps the author's harness to the reviewer's (default Claude ↔ Codex). Projects override in `profile.json`. Start runs with `--author-host` (a Claude Code subagent counts as `claude`) so routing can act; `finish` notes when a review was not cross-harness. `require_different_host` / `require_different_model` turn the preference into an enforced rule.
+
+Launched code evaluators work in a disposable worktree of the candidate commit. Claude Code evaluators run with an allowlist (read tools, read-only git, the project's checks) and cannot commit or push; Codex evaluators get a sandbox confined to that worktree.
 
 ## Local by default
 
@@ -47,7 +49,7 @@ A scheduler can invoke `loop-research` with a task that names subject, sources, 
 | Path | What |
 |---|---|
 | `skills/` | The six skills. Helper: `loop-orchestrator/scripts/`. Templates for every file and JSON shape: `loop-orchestrator/templates/` |
-| `examples/` | One brief + criteria per mode |
+| `examples/` | One worked brief + criteria per mode (repo only; default criteria per mode ship in `templates/`) |
 | `docs/architecture.md` | Module boundaries and design decisions |
 | `CHANGELOG.md` | Releases; the version lives in `loop_core.py` |
 

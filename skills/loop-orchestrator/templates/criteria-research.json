@@ -1,0 +1,22 @@
+[
+  {
+    "id": "AC-1",
+    "description": "The report answers the task's question for its stated purpose and audience, within the requested scope.",
+    "required": true
+  },
+  {
+    "id": "AC-2",
+    "description": "Every central claim cites inspected evidence with a traceable locator; inference and uncertainty are marked.",
+    "required": true
+  },
+  {
+    "id": "AC-3",
+    "description": "The strongest contradicting evidence and rival interpretations were sought and are represented fairly.",
+    "required": true
+  },
+  {
+    "id": "AC-4",
+    "description": "The deliverable follows the task's format and location; unrelated discoveries are listed as optional follow-ups.",
+    "required": true
+  }
+]

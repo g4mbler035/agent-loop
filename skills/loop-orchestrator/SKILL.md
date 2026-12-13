@@ -17,17 +17,17 @@ You are the **coordinator**. You delegate authorship and evaluation, carry findi
    - `start --mode MODE --brief FILE --criteria FILE`
    - `start --mode MODE --brief-text "…" --criterion "…" [--criterion "ID: …"]` for small tasks
 
-   Add `--workspace WORKTREE` for code, `--author-host claude|codex|native` (the host the author runs in), `--max-rounds N` only when the task sets a budget.
+   Add `--workspace WORKTREE` for code, `--author-host claude|codex` (the harness the author runs in; your own subagent runs in your harness), `--max-rounds N` only when the task sets a budget. Without `--author-host`, reviewer routing is off and `start` warns.
    Done when: you hold a run id.
 3. **Author.** Commission the author with the brief, criteria, decisions, and every open finding; the entry skill names the author's role file. One writer per workspace.
    Done when: the candidate is committed with a clean worktree (code) or saved as one artifact file/folder outside `.loop/runs` (other modes).
 4. **Submit.** `submit --run ID [--artifact PATH] [--author SESSION]`. For code this also runs the gates. The returned `candidate_digest` names this exact candidate; every report quotes it.
-   Done when: submit succeeded. A failing gate is evidence, not an error: continue.
+   Done when: submit succeeded. A failing gate decides the round by itself: skip step 5 and go to step 6.
 5. **Evaluate.** Commission evaluators in fresh sessions, each given the brief, criteria, candidate, digest, prior findings, and its role file — never the author's private reasoning:
    - **reviewer**, every mode: [reviewer role](references/roles/reviewer.md). A new reviewer session each round.
    - **acceptance checker**, code only: [acceptance role](references/roles/acceptance.md). A session distinct from author and reviewer.
 
-   Pick the reviewer's host from routing (`settings` → `review.routing`, default Claude ↔ Codex): the author's host maps to the reviewer's. `worker-launch --role review --prompt FILE` launches the routed CLI and records its session; when that CLI is unavailable use a native subagent and say so in the delivery. Submit each report with `review --run ID [--kind acceptance] --report FILE` (or `--report -` and JSON on stdin).
+   Pick the reviewer's host from routing (`settings` → `review.routing`, default Claude ↔ Codex): the author's harness maps to the reviewer's. `worker-launch --role review|acceptance --prompt FILE` launches the routed CLI and records its session; for code it runs the evaluator in a disposable worktree of the candidate commit. When the routed CLI is unavailable use a native subagent; `finish` then notes that the review was not cross-harness, and the delivery says so. Submit each report with `review --run ID [--kind acceptance] --report FILE` (or `--report -` and JSON on stdin).
    Done when: every required report is submitted, or an evaluator cannot run and you recorded `block --reason`.
 6. **Decide.** `finish --run ID`, then act on the result:
 
@@ -37,9 +37,10 @@ You are the **coordinator**. You delegate authorship and evaluation, carry findi
    | `active` / `awaiting_evidence` | A report, gate, or cleanup is missing; no round spent | Supply what `completion.missing` names; `finish` again |
    | `active` / `needs_work` | Evaluators found problems; budget left | Send `completion.blockers` and the full findings to the author; step 3 |
    | `blocked` | An evaluator could not judge, or you blocked | Report what is needed; `resume` after the user acts |
+   | any, with a required criterion `not_checked` that cannot be checked here | Nothing the author can fix | Ask the user; on their explicit decision `waive --criterion ID --reason "<their words>"`, then `finish` again |
    | `exhausted` | The last round failed | Deliver as provisional with open findings; `resume --extra-rounds N` only on user instruction |
 
-   A finding is resolved by a change, stronger evidence, a narrower claim, or stated uncertainty.
+   A finding is resolved by a change, stronger evidence, a narrower claim, or stated uncertainty. Pass `completion.notes` (red gate, waivers, harness of the review) on to the user.
    Done when: `ready`, `blocked`, `exhausted`, or paused by the user.
 7. **Deliver.** Run `resource --run ID --cleanup` if resources were registered, follow the entry skill's delivery step, then `deliver --run ID --reference WHERE` (code adds `--receipt`).
    Done when: the destination is verified and the user has the result, the evidence summary, the agent-made decisions, and what is not covered.

@@ -165,3 +165,27 @@ class JudgmentTests(Project):
         self.call("review", "--run", run["id"], "--report", "-", stdin=self.report(submitted, "native-reviewer"))
         notes = self.call("finish", "--run", run["id"])["completion"]["notes"]
         self.assertIn("cross-harness review not shown: reviewer or author harness unknown", notes)
+
+
+class DefaultsTests(Project):
+    def test_settings_init_creates_personal_defaults_without_a_project(self):
+        created = self.call("settings", "--init")
+        self.assertTrue(created["created"])
+        path = Path(os.environ["AGENT_LOOP_HOME"]) / "defaults.json"
+        self.assertEqual(created["personal_defaults"], str(path))
+        self.assertIn("routing", json.loads(path.read_text())["review"])
+        self.assertFalse(self.call("settings", "--init")["created"])
+
+
+class InstalledPathTests(Project):
+    def test_mode_criteria_templates_start_runs_from_outside_the_project(self):
+        from test_v03 import TEMPLATES
+        from loop_schema import validate_criteria
+        for mode in ("design", "research", "learning"):
+            validate_criteria(json.loads((TEMPLATES / f"criteria-{mode}.json").read_text()))
+        self.init(gates=False)
+        run = self.call("start", "--mode", "design", "--brief-text", "b", "--criteria", TEMPLATES / "criteria-design.json")
+        self.assertEqual(len(run["criteria"]), 4)
+        outside = Path(self.temp.name) / "elsewhere.json"
+        outside.write_text("[]")
+        self.call("start", "--mode", "design", "--brief-text", "b", "--criteria", outside, code=2)

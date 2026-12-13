@@ -4,7 +4,7 @@ A **host** is the harness a worker runs in: `native` (a subagent of your own ses
 
 ## Choosing the reviewer
 
-`settings` shows `review.routing`, a map from author host to reviewer host. Default: `claude → codex`, `codex → claude`. Set your own in `~/.agent-loop/defaults.json` (template: `templates/defaults.json`) or per project under `review` in `profile.json`. Hosts without an adapter (Copilot, Cursor) can appear in routing as authors; their reviewer is then launched or run natively by you.
+`settings` shows `review.routing`, a map from author host to reviewer host. Default: `claude → codex`, `codex → claude`. Set your own in `~/.agent-loop/defaults.json` (template: [`templates/defaults.json`](../templates/defaults.json)) or per project under `review` in `profile.json`. Hosts without an adapter (Copilot, Cursor) can appear in routing as authors; their reviewer is then launched or run natively by you.
 
 Enforcement is opt-in: `review.require_different_host: true` refuses a review whose registered host equals the author's; `require_different_model: true` does the same for observed models. Leave them off where you cannot register workers.
 
@@ -14,14 +14,17 @@ Enforcement is opt-in: `review.require_different_host: true` refuses a review wh
 python LOOPCTL --project PROJECT worker-launch --run ID --role review --prompt packet.md [--host claude|codex] [--model M] [--timeout 900]
 ```
 
-Without `--host`, a review or acceptance worker takes the routed host for the run's author. The helper runs the CLI synchronously in the run's workspace, saves its output and session under `.loop/runs/ID/workers/`, and registers it. Read `result.txt` there, validate the JSON report, and submit it with `review`.
+Without `--host`, a review or acceptance worker takes the routed host for the author's harness: the run's `--author-host`, or a registered author's host. A native author has no harness of its own, so `--author-host` names the parent's (a Claude Code subagent is `claude`); when it is unknown, `worker-launch` refuses instead of guessing.
 
-| Host | Command | Reviewer / checker | Author |
+The helper runs the CLI synchronously, saves its output and session under `.loop/runs/ID/workers/`, and registers it. Read `result.txt` there, validate the JSON report, and submit it with `review`. Code evaluators run in a **scratch worktree**: a detached worktree of the candidate commit, created for the launch and removed after it. A launch that leaves the candidate workspace changed is rejected.
+
+| Access | Who | Codex | Claude Code |
 |---|---|---|---|
-| codex | `codex exec --json --ephemeral` | `--sandbox read-only` | `--sandbox workspace-write` |
-| claude | `claude -p --output-format json --no-session-persistence` | read/search/Bash allowed; Edit/Write denied | `--permission-mode acceptEdits` |
+| author | builder, researcher | `--sandbox workspace-write` in the workspace | `--permission-mode acceptEdits`, Edit/Write/Bash |
+| scratch | code reviewer, acceptance checker | `--sandbox workspace-write` in the scratch worktree (no network) | `--permission-mode dontAsk`; allowed: read/search tools, read-only git, `git checkout/stash/apply/revert --no-commit`, the profile's check commands; denied: Edit, Write, commit, push, remote, gh, rm |
+| read | non-code reviewer | `--sandbox read-only` | `dontAsk`; read/search tools and read-only git |
 
-Extra flags per host: `hosts.HOST.extra_args` in defaults or profile. A read-only Codex sandbox can block integration checks; give the acceptance checker a host that can run them. Model calls are billed to your subscription or API account.
+Every launch also gets read access to `.loop/` (Claude `--add-dir`). The Claude allowlist is a guardrail on top of the disposable worktree, not a sandbox: a check command can still do whatever that command does. Extra flags per host: `hosts.HOST.extra_args` in defaults or profile. Model calls are billed to your subscription or API account. The observed model is read from the host's output (Claude: the `modelUsage` entry with the most output).
 
 ## Native and other sessions
 
