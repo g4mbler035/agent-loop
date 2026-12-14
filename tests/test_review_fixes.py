@@ -8,7 +8,7 @@ import sys
 import unittest
 from unittest import mock
 
-from support import CLI
+from support import CLI, profile_path
 from test_v03 import Project
 
 
@@ -76,9 +76,11 @@ class EvaluatorSandboxTests(Project):
         self.assertEqual((worker["host"], worker["access"], worker["model"]), ("claude", "review", "main-model"))
         scratch = Path(json.loads(Path(worker["result"]).read_text())["cwd"])
         self.assertNotEqual(scratch.resolve(), self.root.resolve())
-        self.assertFalse(scratch.exists())
+        # v0.4: the scratch checkout is stable per run and role, so a resumed session finds it.
+        self.assertEqual(scratch.resolve(), (self.root / ".loop/worktrees/.scratch" / f"{run['id']}-review").resolve())
+        listed = [Path(line[9:]).resolve() for line in self.git("worktree", "list", "--porcelain").splitlines() if line.startswith("worktree ")]
+        self.assertIn(scratch.resolve(), listed)
         self.assertFalse((self.root / "evaluator-scratch.txt").exists())
-        self.assertEqual(self.git("worktree", "list").count("\n"), 0)
 
     def test_evaluator_that_touches_candidate_is_rejected(self):
         run = self.submitted()
@@ -113,7 +115,7 @@ class CleanupVerificationTests(Project):
     def test_docker_kind_without_docker_is_not_checked(self):
         self.init()
         with mock.patch.dict(os.environ, {"PATH": str(Path(self.temp.name) / "empty")}):
-            result = subprocess.run([sys.executable, str(CLI), "--project", str(self.root), "absent", "--kind", "docker-container", "--name", "loop-x"], capture_output=True, text=True)
+            result = subprocess.run([sys.executable, str(CLI), "--project", str(self.root), "--full", "absent", "--kind", "docker-container", "--name", "loop-x"], capture_output=True, text=True)
         self.assertEqual(result.returncode, 1)
         self.assertEqual(json.loads(result.stdout)["status"], "not_checked")
 
@@ -153,7 +155,7 @@ class JudgmentTests(Project):
         report["verdict"] = "blocked"
         report["criteria"][1] = {"id": "AC-2", "status": "not_checked", "evidence": ["Archive needs a subscription"]}
         self.call("review", "--run", run["id"], "--report", "-", stdin=json.dumps(report))
-        self.assertEqual(self.call("finish", "--run", run["id"])["status"], "exhausted")
+        self.assertEqual(self.call("finish", "--run", run["id"])["status"], "blocked")  # A blocked verdict spends no round.
         self.call("waive", "--run", run["id"], "--criterion", "AC-3", "--reason", "x", code=2)
         self.call("waive", "--run", run["id"], "--criterion", "AC-2", "--reason", "User: archive unavailable, accept without it")
         done = self.call("finish", "--run", run["id"])
@@ -175,9 +177,10 @@ class DefaultsTests(Project):
     def test_settings_init_creates_personal_defaults_without_a_project(self):
         created = self.call("settings", "--init")
         self.assertTrue(created["created"])
-        path = Path(os.environ["AGENT_LOOP_HOME"]) / "defaults.json"
-        self.assertEqual(created["personal_defaults"], str(path))
-        self.assertIn("routing", json.loads(path.read_text())["review"])
+        import tomllib
+        path = Path(os.environ["AGENT_LOOP_HOME"]) / "config.toml"
+        self.assertEqual(created["global_config"], str(path))
+        self.assertIn("routing", tomllib.loads(path.read_text())["review"])
         self.assertFalse(self.call("settings", "--init")["created"])
 
 
@@ -189,7 +192,7 @@ class InstalledPathTests(Project):
             validate_criteria(json.loads((TEMPLATES / f"criteria-{mode}.json").read_text()))
         self.init(gates=False)
         run = self.call("start", "--mode", "design", "--brief-text", "b", "--criteria", TEMPLATES / "criteria-design.json")
-        self.assertEqual(len(run["criteria"]), 4)
+        self.assertEqual(len(run["criteria"]), 7)
         outside = Path(self.temp.name) / "elsewhere.json"
         outside.write_text("[]")
         self.call("start", "--mode", "design", "--brief-text", "b", "--criteria", outside, code=2)
@@ -202,7 +205,7 @@ class LaunchedEvaluatorTests(EvaluatorSandboxTests):
         return prompt
 
     def evaluation(self, **fields):
-        path = self.root / ".loop/profile.json"
+        path = profile_path(self.root)
         profile = json.loads(path.read_text())
         profile["evaluation"] = fields
         path.write_text(json.dumps(profile))
@@ -258,7 +261,7 @@ class LaunchedEvaluatorTests(EvaluatorSandboxTests):
         run = self.call("start", "--mode", "implementation", "--brief-text", "x", "--criterion", "y", "--author-host", "codex")
         self.call("submit", "--run", run["id"])
         env = {**os.environ, **self.fake_claude(), "LOOP_FAKE_SLEEP": "1.5"}
-        processes = [subprocess.Popen([sys.executable, str(CLI), "--project", str(self.root), "worker-launch", "--run", run["id"], "--role", role, "--prompt", str(self.prompt())],
+        processes = [subprocess.Popen([sys.executable, str(CLI), "--project", str(self.root), "--full", "worker-launch", "--run", run["id"], "--role", role, "--prompt", str(self.prompt())],
                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env) for role in ("review", "acceptance")]
         outputs = [p.communicate(timeout=60) for p in processes]
         self.assertEqual([p.returncode for p in processes], [0, 0], outputs)
@@ -275,7 +278,7 @@ class SmallFixTests(Project):
         self.init()
         run = self.call("start", "--mode", "implementation", "--brief-text", "x", "--criterion", "y", "--author-host", "copilot")
         self.assertEqual(run["author_host"], "copilot")
-        bad = subprocess.run([sys.executable, str(CLI), "--project", str(self.root), "start", "--mode", "implementation", "--brief-text", "x", "--criterion", "y", "--author-host", "Bad Name"], capture_output=True, text=True)
+        bad = subprocess.run([sys.executable, str(CLI), "--project", str(self.root), "--full", "start", "--mode", "implementation", "--brief-text", "x", "--criterion", "y", "--author-host", "Bad Name"], capture_output=True, text=True)
         self.assertEqual(bad.returncode, 2)
         self.assertIn("lowercase", bad.stderr)
 
@@ -312,7 +315,7 @@ class DefaultCriteriaTests(unittest.TestCase):
         from test_v03 import TEMPLATES
         from support import ROOT
         for mode in ("design", "research", "learning"):
-            self.assertNotEqual((TEMPLATES / f"criteria-{mode}.json").read_text(), (ROOT / "examples" / mode / "criteria.json").read_text(), mode)
+            self.assertNotEqual((TEMPLATES / f"criteria-{mode}.json").read_text(), (ROOT / "examples" / mode / "feature.toml").read_text(), mode)
 
 
 FAKE_CODEX_LIMIT = r'''
@@ -348,7 +351,7 @@ class WorkerFailureTests(EvaluatorSandboxTests):
         prompt = self.root / ".loop/prompt.md"
         prompt.write_text("review")
         with mock.patch.dict(os.environ, env):
-            return subprocess.run([sys.executable, str(CLI), "--project", str(self.root), "worker-launch", "--run", run["id"], "--role", "review", "--prompt", str(prompt)],
+            return subprocess.run([sys.executable, str(CLI), "--project", str(self.root), "--full", "worker-launch", "--run", run["id"], "--role", "review", "--prompt", str(prompt)],
                                   capture_output=True, text=True, env={**os.environ, **env})
 
     def test_usage_limit_is_reported_as_worker_unavailable(self):
@@ -376,3 +379,36 @@ class WorkerFailureTests(EvaluatorSandboxTests):
     def test_review_log_template_exists(self):
         from test_v03 import TEMPLATES
         self.assertIn("Reviewer value:", (TEMPLATES / "review-log.md").read_text())
+
+
+FAKE_CLI_NO_RESUME = r'''
+import json, os, sys
+from pathlib import Path
+prompt = sys.stdin.read()
+if "--resume" in sys.argv:
+    print("No conversation found with session ID", file=sys.stderr)
+    sys.exit(1)
+Path(os.environ["LOOP_FAKE_PROMPT_OUT"]).write_text(prompt)
+print(json.dumps({"session_id": "fake-" + os.urandom(4).hex(), "result": "ok", "modelUsage": {"m": {"outputTokens": 1}}}))
+'''
+
+
+class ResumeFallbackTests(Project):
+    fake_claude = EvaluatorSandboxTests.fake_claude
+    submitted = EvaluatorSandboxTests.submitted
+
+    def test_failed_resume_keeps_supplied_text_with_the_full_packet(self):
+        run = self.submitted()
+        prompt = self.root / ".loop/prompt.md"
+        prompt.write_text("review")
+        out = Path(self.temp.name) / "prompt-seen.txt"
+        env = {**self.fake_claude(), "LOOP_FAKE_PROMPT_OUT": str(out)}
+        with mock.patch.dict(os.environ, env):
+            self.call("worker-launch", "--run", run["id"], "--role", "review", "--prompt", prompt)
+            (Path(self.temp.name) / "fakebin" / "fake_claude.py").write_text(FAKE_CLI_NO_RESUME)
+            prompt.write_text("review\n\nRun the recovery check first.\n")
+            state = self.call("worker-launch", "--run", run["id"], "--role", "review", "--prompt", prompt)
+        self.assertTrue(state["launched"]["fallback"])
+        seen = out.read_text()
+        self.assertIn("## Criteria", seen)
+        self.assertIn("Run the recovery check first.", seen)

@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from support import CLI, ROOT, loop
+from support import CLI, ROOT, loop, profile_path
 import loop_core
 from loop_schema import validate_criteria, validate_profile, validate_review
 from loop_tasks import plan
@@ -41,13 +41,13 @@ class Project(unittest.TestCase):
         return result.stdout.strip()
 
     def call(self, *args, code=0, stdin=None):
-        result = subprocess.run([sys.executable, str(CLI), "--project", str(self.root), *map(str, args)], capture_output=True, text=True, input=stdin, env=os.environ.copy())
+        result = subprocess.run([sys.executable, str(CLI), "--project", str(self.root), "--full", *map(str, args)], capture_output=True, text=True, input=stdin, env=os.environ.copy())
         self.assertEqual(result.returncode, code, result.stdout + result.stderr)
         return json.loads(result.stdout if code != 2 else result.stderr)
 
     def init(self, visibility="local", gates=True):
         self.call("init", "--scope", "personal", "--visibility", visibility)
-        path = self.root / ".loop/profile.json"
+        path = profile_path(self.root)
         profile = json.loads(path.read_text())
         if gates:
             profile["checks"] = [{"id": "unit", "kind": "unit", "argv": [sys.executable, "-c", "pass"]},
@@ -58,7 +58,8 @@ class Project(unittest.TestCase):
     def report(self, run, reviewer, kind="review"):
         code = run["mode"] == "implementation" and kind == "review"
         entries = [{"id": i, "status": "pass", "evidence": ["checked"]} for i in (("correctness", "architecture", "test_quality") if code else [c["id"] for c in run["criteria"]])]
-        return json.dumps({"reviewer_id": reviewer, "artifact_digest": run["candidate_digest"], "verdict": "pass", "rubric" if code else "criteria": entries, "findings": []})
+        extra = {"round": run["round"]} if kind == "acceptance" else {}
+        return json.dumps({"reviewer_id": reviewer, "artifact_digest": run["candidate_digest"], "verdict": "pass", "rubric" if code else "criteria": entries, "findings": [], **extra})
 
 
 class LightProtocolTests(Project):
@@ -84,24 +85,24 @@ class LightProtocolTests(Project):
         self.init()
         feature = self.root / ".loop/features/hello"
         feature.mkdir()
-        (feature / "brief.md").write_text("# Hello\n")
-        (feature / "criteria.json").write_text((TEMPLATES / "criteria.json").read_text())
+        (feature / "spec.md").write_text("# Hello\n")
+        (feature / "feature.toml").write_text((TEMPLATES / "feature.toml").read_text())
         run = self.call("start", "--mode", "implementation", "--feature", feature)
         self.assertEqual(run["criteria"][0]["id"], "AC-1")
         empty = self.root / ".loop/features/empty"
         empty.mkdir()
-        self.assertIn("criteria.json", self.call("start", "--mode", "implementation", "--feature", empty, code=2)["error"])
+        self.assertIn("feature.toml", self.call("start", "--mode", "implementation", "--feature", empty, code=2)["error"])
 
     def test_finish_names_blocking_findings(self):
         self.init(gates=False)
-        path = self.root / ".loop/profile.json"
+        path = profile_path(self.root)
         profile = json.loads(path.read_text())
         artifact = self.root / "notes.md"
         artifact.write_text("draft")
         run = self.call("start", "--mode", "research", "--brief-text", "q", "--criterion", "answered")
         submitted = self.call("submit", "--run", run["id"], "--artifact", artifact)
         report = json.loads(self.report(submitted, "r1"))
-        report.update(verdict="revise", findings=[{"id": "R-1", "severity": "blocking", "question": "q", "evidence": "e", "requested_change": "Narrow the claim", "resolution_condition": "c"}])
+        report.update(verdict="revise", findings=[{"id": "R-1", "severity": "blocking", "fails": "AC-1", "question": "q", "evidence": "e", "requested_change": "Narrow the claim", "resolution_condition": "c"}])
         self.call("review", "--run", run["id"], "--report", "-", stdin=json.dumps(report))
         done = self.call("finish", "--run", run["id"])
         self.assertIn("review finding R-1: Narrow the claim", done["completion"]["blockers"])
@@ -110,7 +111,7 @@ class LightProtocolTests(Project):
 
 class StateFormatTests(Project):
     def run_file(self, **fields):
-        if not (self.root / ".loop/profile.json").exists():
+        if not (profile_path(self.root)).exists():
             self.init()
         run = self.call("start", "--mode", "implementation", "--brief-text", "x", "--criterion", "y")
         path = self.root / ".loop/runs" / run["id"] / "state.json"
@@ -121,8 +122,6 @@ class StateFormatTests(Project):
         return run["id"]
 
     def test_package_bump_keeps_runs_usable(self):
-        run_id = self.run_file(version="0.2.0")
-        self.call("pause", "--run", run_id)
         run_id = self.run_file(version="9.9.9", state_format=loop_core.STATE_FORMAT)
         self.call("pause", "--run", run_id)
 
@@ -197,12 +196,13 @@ class ResourceTests(Project):
 
 class RoutingTests(Project):
     def test_personal_defaults_and_profile_override(self):
-        defaults = Path(os.environ["AGENT_LOOP_HOME"]) / "defaults.json"
+        defaults = Path(os.environ["AGENT_LOOP_HOME"]) / "config.toml"
         defaults.parent.mkdir(parents=True)
-        defaults.write_text(json.dumps({"default_max_rounds": 4, "review": {"routing": {"claude": "codex", "copilot": "claude"}}}))
+        defaults.write_text('default_max_rounds = 4\n[review.routing]\nclaude = "codex"\ncopilot = "claude"\n')
         path, profile = self.init()
         settings = self.call("settings")["settings"]
-        self.assertEqual((settings["default_max_rounds"], settings["review"]["routing"]["copilot"]), (4, "claude"))
+        self.assertEqual((settings["default_max_rounds"]["value"], settings["review.routing.copilot"]["value"]), (4, "claude"))
+        self.assertEqual(settings["default_max_rounds"]["from"], "global")
         profile["default_max_rounds"] = 2
         path.write_text(json.dumps(profile))
         self.assertEqual(self.call("start", "--mode", "research", "--brief-text", "q", "--criterion", "a")["max_rounds"], 2)
@@ -227,22 +227,26 @@ class RoutingTests(Project):
 
 class TemplateTests(unittest.TestCase):
     def test_templates_match_validators(self):
-        profile = json.loads((TEMPLATES / "profile.json").read_text())
-        validate_profile(profile)
+        import tomllib
+        validate_profile(tomllib.loads((TEMPLATES / "config.toml").read_text()))
         criteria = validate_criteria(json.loads((TEMPLATES / "criteria.json").read_text()))
         for name, mode, kind in (("review-report.json", "research", "review"), ("code-review-report.json", "implementation", "review"), ("acceptance-report.json", "implementation", "acceptance")):
             report = json.loads((TEMPLATES / name).read_text())
             candidate = {"author_id": "author", "snapshot": {"digest": report["artifact_digest"]}}
-            validate_review(report, {"mode": mode, "criteria": criteria, "workers": {}}, candidate, kind)
+            validate_review(report, {"mode": mode, "criteria": criteria, "workers": {}, "round": 1}, candidate, kind)
         plan(json.loads((TEMPLATES / "plan.json").read_text()), base=ROOT)
+        import tomllib
         for key in ("default_max_rounds", "review", "hosts"):
-            self.assertIn(key, json.loads((TEMPLATES / "defaults.json").read_text()))
+            self.assertIn(key, tomllib.loads((TEMPLATES / "global.toml").read_text()))
+        criteria = tomllib.loads((TEMPLATES / "feature.toml").read_text())["criteria"]
+        validate_criteria(criteria)
 
     def test_every_mode_has_a_valid_example(self):
         for mode in loop_core.MODES:
             folder = ROOT / "examples" / mode
-            self.assertTrue((folder / "brief.md").is_file(), mode)
-            validate_criteria(json.loads((folder / "criteria.json").read_text()))
+            import tomllib
+            self.assertTrue((folder / "spec.md").is_file(), mode)
+            validate_criteria(tomllib.loads((folder / "feature.toml").read_text())["criteria"])
 
     def test_version_lives_in_one_place(self):
         for path in (ROOT / "scripts/install.py", ROOT / "skills/loop-orchestrator/scripts/loopctl.py"):

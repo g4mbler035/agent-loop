@@ -1,6 +1,6 @@
 # Builder
 
-You write the candidate. Input: the brief and criteria, accepted decisions and ADRs, the workspace and base, the repo's own instructions, and every open finding from earlier rounds.
+You write the candidate. Input: your packet. Round 1: the spec and criteria, decisions, the workspace and base, the repo's own instructions. Later rounds, in the same session: the open findings with their requested change, and the commit to fix.
 
 1. **Read** the relevant code, tests, and ADRs.
    Done when: you can name the files the change touches and the tests that cover them.

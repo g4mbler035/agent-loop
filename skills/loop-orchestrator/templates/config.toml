@@ -1,0 +1,66 @@
+# agent-loop project config. Settings here override ~/.agent-loop/config.toml;
+# a feature's feature.toml overrides these. `loopctl settings` shows where each value comes from.
+version = 1
+project_id = "replaced-by-init"
+name = "replaced-by-init"
+scope = "personal"          # work | university | personal
+visibility = "local"        # local: all of .loop/ stays out of Git; shared: config and specs are committed
+base_branch = "main"        # detected by init from origin/HEAD
+# default_max_rounds = 3
+# max_red_gates = 3         # red gates in a row before the run blocks; a red gate spends no round
+checks = []                 # gates; add [[checks]] tables below and remove this line
+
+# [[checks]]
+# id = "unit"
+# kind = "unit"             # unit | integration | agent_eval | build | lint | other
+# argv = ["python", "-m", "unittest"]
+# created_by_run = false    # true: may be missing at baseline (pending); required at submit
+# changed_only = false      # lint only: "{files}" in argv expands to files changed against base_branch
+
+[context]
+instructions = ["AGENTS.md", "CLAUDE.md"]   # only files that exist are passed on
+architecture = "docs/architecture"
+adrs = "docs/adr"
+notes = '''
+Domain, conventions and pitfalls only the loop needs (was profile.md).
+'''
+
+[recipe]
+notes = '''
+Status: NOT VERIFIED
+Start: commands to start the system locally, with per-run names (loop-RUN_ID-...) and free ports.
+Ready when: the observable signal that startup finished.
+Flows: one numbered flow per kind of criterion: input, action, expected observation, log.
+Resources and cleanup: every container, volume, process or file a run creates, its cleanup and verify_absent.
+Not checked: what this recipe cannot exercise locally, and why.
+'''
+
+[gate_policy.unit]
+required = true
+
+[gate_policy.integration]
+required = true
+
+[gate_policy.agent_eval]
+required = false
+reason = "Not an agentic application"
+
+[agentic]
+enabled = false
+
+[delivery]
+implementation = "ready-pr"   # ready-pr | branch
+auto_merge = false
+
+[tracker]
+provider = "none"
+allowed_writes = []
+
+[evaluation]
+# ignore_refs = ["refs/t3/*"]     # ref namespaces other tools change during evaluation
+# scratch_copy = [".env"]
+# scratch_setup = [["npm", "ci"]]
+# acceptance_launch = false
+
+[review]
+# checkpoint.unattended = "block"  # block | continue

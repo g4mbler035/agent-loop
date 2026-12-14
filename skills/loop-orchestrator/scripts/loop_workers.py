@@ -103,7 +103,7 @@ def parse_receipt(host, text):
     return {"session_id": identifier, "model": model}
 
 
-def launch_argv(host, workspace, destination, model, access, extra_args, commands=(), read_dirs=(), write_dirs=(), network=False):
+def launch_argv(host, workspace, destination, model, access, extra_args, commands=(), read_dirs=(), write_dirs=(), network=False, resume=None):
     """Command line for a worker. `access`:
     - author: writes the candidate in its workspace;
     - review: code reviewer in a disposable worktree of the candidate; runs the
@@ -117,7 +117,12 @@ def launch_argv(host, workspace, destination, model, access, extra_args, command
     if host == "codex":
         # workspace-write confines writes to -C (plus --add-dir) and blocks network unless enabled.
         sandbox = "read-only" if access == "read" else "workspace-write"
-        argv = ["codex", "exec", "--json", "--ephemeral", "--color", "never", "--skip-git-repo-check",
+        if resume:
+            # A resumed session keeps its sandbox; Codex finds it by id from the same folder.
+            return ["codex", "exec", "resume", "--json", "--skip-git-repo-check", "-o", str(destination / "result.txt"),
+                    "-c", f"sandbox_mode={sandbox}", *(["--model", model] if model else []), *extra_args, resume, "-"]
+        # Sessions persist so later rounds can resume them.
+        argv = ["codex", "exec", "--json", "--color", "never", "--skip-git-repo-check",
                 "--sandbox", sandbox, "-C", str(workspace), "-o", str(destination / "result.txt")]
         for directory in write_dirs:
             argv += ["--add-dir", str(directory)]
@@ -127,7 +132,7 @@ def launch_argv(host, workspace, destination, model, access, extra_args, command
             argv += ["--model", model]
         return argv + list(extra_args) + ["-"]
     if host == "claude":
-        argv = ["claude", "-p", "--output-format", "json", "--no-session-persistence"]
+        argv = ["claude", "-p", "--output-format", "json"] + (["--resume", resume] if resume else [])
         if access == "author":
             argv += ["--permission-mode", "acceptEdits", "--allowedTools", *CLAUDE_READ_TOOLS, "Edit", "Write", "Bash"]
         else:
@@ -144,13 +149,13 @@ def launch_argv(host, workspace, destination, model, access, extra_args, command
     raise ValueError(f"{host} workers cannot be launched by the helper; register their receipt instead")
 
 
-def launch(host, workspace, prompt, destination, model=None, access="read", timeout=900, extra_args=(), commands=(), read_dirs=(), write_dirs=(), network=False):
+def launch(host, workspace, prompt, destination, model=None, access="read", timeout=900, extra_args=(), commands=(), read_dirs=(), write_dirs=(), network=False, resume=None):
     if type(timeout) is not int or not 1 <= timeout <= 86400:
         raise ValueError("Worker timeout must be 1..86400 seconds")
     if not shutil.which(host):
         raise ValueError(f"{host} CLI is not installed or not on PATH")
     destination.mkdir(parents=True, exist_ok=True)
-    argv = launch_argv(host, workspace, destination, model, access, extra_args, commands, read_dirs, write_dirs, network)
+    argv = launch_argv(host, workspace, destination, model, access, extra_args, commands, read_dirs, write_dirs, network, resume)
     output = destination / ("events.jsonl" if host == "codex" else "result.json")
     with output.open("wb") as stdout, (destination / "stderr.log").open("wb") as stderr:
         process = subprocess.Popen(resolve_argv(argv), cwd=str(workspace), stdin=subprocess.PIPE, stdout=stdout, stderr=stderr, **process_options())

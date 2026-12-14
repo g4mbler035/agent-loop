@@ -1,6 +1,0 @@
-[
-  {"id": "AC-1", "description": "Accepting an invitation older than the configured lifetime fails with HTTP 410 and message 'Invitation expired'.", "required": true},
-  {"id": "AC-2", "description": "Accepting a fresh invitation still succeeds and adds the member.", "required": true},
-  {"id": "AC-3", "description": "INVITE_TTL_DAYS changes the lifetime without a code change; default is 7.", "required": true},
-  {"id": "AC-4", "description": "The admin invite list shows an 'expired' label.", "required": false}
-]

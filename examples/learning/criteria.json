@@ -1,6 +1,0 @@
-[
-  {"id": "AC-1", "description": "Explanations and worked examples are correct (checked against a source or by calculation).", "required": true},
-  {"id": "AC-2", "description": "The learner built a Huffman code for a new symbol distribution without help, and computed its average length correctly.", "required": true},
-  {"id": "AC-3", "description": "The learner explained in their own words why a greedy merge yields an optimal prefix code.", "required": true},
-  {"id": "AC-4", "description": "Remaining misconceptions and next exercises are recorded.", "required": false}
-]

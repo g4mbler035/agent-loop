@@ -1,6 +1,37 @@
 [
-  {"id": "AC-1", "description": "Requirements and non-goals are explicit, and each requirement maps to at least one observable acceptance criterion for implementation.", "required": true},
-  {"id": "AC-2", "description": "Each consequential decision compares at least two alternatives and states the consequences of the chosen one.", "required": true},
-  {"id": "AC-3", "description": "Every consequential decision has an ADR whose status (proposed/accepted) matches what the user decided.", "required": true},
-  {"id": "AC-4", "description": "The bundle includes brief.md and criteria.json that loop-run can start from.", "required": true}
+  {
+    "id": "AC-1",
+    "description": "Requirements and non-goals are explicit, and each requirement maps to at least one observable acceptance criterion for implementation.",
+    "required": true
+  },
+  {
+    "id": "AC-2",
+    "description": "Each consequential decision compares at least two alternatives and states the consequences of the chosen one.",
+    "required": true
+  },
+  {
+    "id": "AC-3",
+    "description": "Every consequential decision has an ADR whose status (proposed/accepted) matches what the user decided.",
+    "required": true
+  },
+  {
+    "id": "AC-4",
+    "description": "The bundle includes spec.md and feature.toml (criteria, max_rounds by risk) that loop-run can start from.",
+    "required": true
+  },
+  {
+    "id": "AC-5",
+    "description": "Tasks: each task names where the change lands, seen on the base branch, and every watch-out has an acceptance criterion.",
+    "required": true
+  },
+  {
+    "id": "AC-6",
+    "description": "Rollout: order, a switch or the reason for none, existing data, a way back, and who notices are stated.",
+    "required": true
+  },
+  {
+    "id": "AC-7",
+    "description": "Facts: every claim about the current system is true on the base branch.",
+    "required": true
+  }
 ]

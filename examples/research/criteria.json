@@ -1,6 +1,0 @@
-[
-  {"id": "AC-1", "description": "The comparison answers the stated question and distinguishes study settings and measured outcomes.", "required": true},
-  {"id": "AC-2", "description": "Central claims cite inspected evidence with traceable locators; inference and uncertainty are explicit.", "required": true},
-  {"id": "AC-3", "description": "Contradictory evidence and material limitations are investigated and represented fairly.", "required": true},
-  {"id": "AC-4", "description": "The deliverable follows the task's requested format and scope.", "required": true}
-]

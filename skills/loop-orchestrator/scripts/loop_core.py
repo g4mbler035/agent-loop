@@ -15,10 +15,10 @@ from loop_platform import file_lock
 
 # Package version: changes with every release. Only this file and the installer's
 # manifest carry it; the installer reads it from here.
-VERSION = "0.3.1"
+VERSION = "0.4.0"
 # Run-state format: changes only when saved run state stops being readable by
 # this helper. A package bump that keeps the format leaves active runs usable.
-STATE_FORMAT = 1
+STATE_FORMAT = 2
 MODES = ("design", "implementation", "research", "learning")
 SCRIPTS = Path(__file__).resolve().parent
 TEMPLATES = SCRIPTS.parent / "templates"
@@ -100,14 +100,23 @@ def template(name):
     return (TEMPLATES / name).read_text(encoding="utf-8")
 
 
-# Built-in defaults < personal defaults file < project profile < command line.
+# Built-in < global config < project config < feature < command line.
+SETTING_KEYS = ("default_max_rounds", "max_red_gates", "review", "hosts")
 BUILTIN_DEFAULTS = {
     "default_max_rounds": 3,
+    # Consecutive red gates before the run blocks; a red gate spends no round.
+    "max_red_gates": 3,
     "review": {
         "require_different_model": False,
         "require_different_host": False,
         # Author host -> reviewer host. Applied when the author's host is known.
         "routing": {"claude": "codex", "codex": "claude"},
+        # What an unattended run does at a design checkpoint: block or continue.
+        "checkpoint": {"unattended": "block"},
+        # review --normalize: severity word -> blocking|advisory. Unknown words are blocking.
+        "normalize": {"severity": {"critical": "blocking", "high": "blocking", "blocking": "blocking", "major": "blocking",
+                                   "medium": "advisory", "low": "advisory", "minor": "advisory", "info": "advisory",
+                                   "advisory": "advisory", "nit": "advisory"}},
     },
     "hosts": {
         "codex": {"extra_args": []},
@@ -122,8 +131,8 @@ def user_home():
     return Path(base) if base else Path.home() / ".agent-loop"
 
 
-def user_defaults_path():
-    return user_home() / "defaults.json"
+def user_config_path():
+    return user_home() / "config.toml"
 
 
 def merge(base, override):
@@ -133,15 +142,44 @@ def merge(base, override):
     return result
 
 
-def effective_settings(profile=None):
-    path = user_defaults_path()
-    personal = read_json(path) if path.exists() else {}
-    if not isinstance(personal, dict):
-        raise LoopError(f"{path} must contain a JSON object")
-    settings = merge(BUILTIN_DEFAULTS, personal)
-    if profile:
-        settings = merge(settings, {k: profile[k] for k in ("default_max_rounds", "review", "hosts") if k in profile})
-    rounds = settings["default_max_rounds"]
-    if type(rounds) is not int or not 1 <= rounds <= 100:
-        raise LoopError("default_max_rounds must be 1..100")
+def _flatten(value, prefix=""):
+    if isinstance(value, dict) and value:
+        items = {}
+        for key, child in value.items():
+            items.update(_flatten(child, f"{prefix}.{key}" if prefix else key))
+        return items
+    return {prefix: value}
+
+
+def setting_layers(profile=None, feature=None):
+    """(layer name, settings dict) from lowest to highest precedence."""
+    import tomllib
+    path = user_config_path()
+    personal = {}
+    if path.exists():
+        try:
+            personal = tomllib.loads(path.read_text(encoding="utf-8"))
+        except tomllib.TOMLDecodeError as exc:
+            raise LoopError(f"Cannot read TOML at {path}: {exc}") from exc
+    layers = [("built-in", BUILTIN_DEFAULTS), ("global", personal)]
+    for name, source in (("project", profile), ("feature", feature)):
+        if source:
+            layers.append((name, {k: source[k] for k in SETTING_KEYS if k in source}))
+    return layers
+
+
+def effective_settings(profile=None, feature=None, sources=False):
+    settings, origin = {}, {}
+    for name, layer in setting_layers(profile, feature):
+        settings = merge(settings, {k: layer[k] for k in SETTING_KEYS if k in layer})
+        origin.update({key: name for key in _flatten({k: layer[k] for k in SETTING_KEYS if k in layer})})
+    for key in ("default_max_rounds", "max_red_gates"):
+        value = settings[key]
+        if type(value) is not int or not 1 <= value <= 100:
+            raise LoopError(f"{key} must be 1..100")
+    if settings["review"]["checkpoint"].get("unattended") not in ("block", "continue"):
+        raise LoopError("review.checkpoint.unattended must be block or continue")
+    if sources:
+        flat = _flatten(settings)
+        return settings, {key: {"value": flat[key], "from": origin.get(key, "built-in")} for key in sorted(flat)}
     return settings

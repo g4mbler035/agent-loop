@@ -1,11 +1,42 @@
 {
   "reviewer_id": "session id of the reviewer",
   "artifact_digest": "commit returned by submit",
-  "verdict": "pass",
+  "verdict": "revise",
   "rubric": [
-    {"id": "correctness", "status": "pass", "evidence": ["Read diff and callers; error paths checked"]},
-    {"id": "architecture", "status": "pass", "evidence": ["Follows ADR-0003 layering"]},
-    {"id": "test_quality", "status": "pass", "evidence": ["Reverted the fix locally; new test fails"]}
+    {
+      "id": "correctness",
+      "status": "fail",
+      "evidence": [
+        "Retry loop drops the last error (app/retry.py:42)"
+      ]
+    },
+    {
+      "id": "architecture",
+      "status": "pass",
+      "evidence": [
+        "Follows ADR-0003 layering"
+      ]
+    },
+    {
+      "id": "test_quality",
+      "status": "pass",
+      "evidence": [
+        "Reverted the fix locally; new test fails"
+      ]
+    }
   ],
-  "findings": []
+  "findings": [
+    {
+      "id": "R1-1",
+      "severity": "blocking",
+      "fails": "correctness",
+      "files": [
+        "app/retry.py"
+      ],
+      "question": "Is the last error lost after the final retry?",
+      "evidence": "app/retry.py:42 returns None after the loop",
+      "requested_change": "Raise the last error after the final attempt",
+      "resolution_condition": "A test with three failing attempts sees the original error"
+    }
+  ]
 }

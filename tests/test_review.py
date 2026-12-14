@@ -34,7 +34,7 @@ class ReviewContractTests(unittest.TestCase):
             self.report = original
 
     def test_blocking_findings_cannot_be_approved(self):
-        self.report["findings"] = [{"id": "R1", "severity": "blocking", "question": "What about the conflicting source?", "evidence": "Source B, p. 4", "requested_change": "Resolve or qualify", "resolution_condition": "Scope matches evidence"}]
+        self.report["findings"] = [{"id": "R1", "severity": "blocking", "fails": "AC-1", "question": "What about the conflicting source?", "evidence": "Source B, p. 4", "requested_change": "Resolve or qualify", "resolution_condition": "Scope matches evidence"}]
         with self.assertRaises(loop.LoopError):
             self.validate()
         self.report["verdict"] = "revise"

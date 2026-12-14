@@ -24,7 +24,7 @@ Reading depth from an entry skill: entry → orchestrator or a role file. Refere
 
 ## State
 
-The canonical project owns `.loop/`, even for candidates in worktrees. `profile.json` is the single source of settings. `start` snapshots profile and brief so a run's checks cannot be weakened mid-run. A round binds one exact commit or artifact hash; every report quotes it; a changed candidate is a new round. Missing evidence waits in the same round; findings cost a round.
+The canonical project owns `.loop/`, even for candidates in worktrees. `.loop/config.toml` is the single source of settings. `start` snapshots the config, settings, and spec so a run's checks cannot be weakened mid-run. A feature's implementation run lives in its feature folder; its worktree lives in `.loop/worktrees/`. A round binds one exact commit or artifact hash; every report quotes it; a changed candidate is a new round. Missing evidence and red gates wait in the same round; complete failed evaluations cost a round.
 
 Locks: one per run for state, one per workspace and per named resource for gates, one for project setup. Separate worktrees evaluate concurrently. `status` reads atomically replaced state without locking.
 
@@ -33,7 +33,7 @@ Locks: one per run for state, one per workspace and per named resource for gates
 ## Decisions
 
 - **Skills over a framework.** Claude Code and Codex already run agents; the package adds procedure and evidence. eve is assessed per project for agentic products, not used as the loop runtime.
-- **Receipts optional.** Native subagents have no verifiable identity, so requiring receipts added work without proof. Distinct reviewer IDs per role and round are checked regardless; host/model diversity is enforced only when the user opts in and workers are registered.
+- **Receipts optional.** Native subagents have no verifiable identity, so requiring receipts added work without proof. Distinct reviewer IDs per role, and an unused reviewer for the final review, are checked regardless; host/model diversity is enforced only when the user opts in and workers are registered.
 - **Cross-harness review by routing.** The default reviewer runs on the other harness (Claude ↔ Codex), because a different model family catches different mistakes. The routing table is data, so other hosts can be added without code.
 - **Ready PRs only when accepted.** Draft until gates, acceptance, review, and cleanup pass at one commit; never auto-merge. Non-GitHub forges use a generic receipt; repos without a forge deliver a branch.
 - **Per-repo runs.** Multi-repo work is a plan of per-repo runs plus one cross-repo acceptance check, kept by the coordinator.
