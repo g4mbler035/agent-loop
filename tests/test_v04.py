@@ -507,3 +507,53 @@ class ReReviewRegressionTests(Feature):
         (home / "defaults.json.bak").write_text("old")
         self.assertEqual(self.call("convert", code=2)["reason"], "convert_conflict")
         self.assertEqual((home / "defaults.json.bak").read_text(), "old")
+
+
+class ThirdReviewRegressionTests(Feature):
+    """PR #7 third review."""
+    to_final = ReviewRegressionTests.to_final
+
+    def test_unchecked_final_review_rejects_the_commit(self):
+        name, worktree, run = self.feature(max_rounds=5)
+        run = self.to_final(name, worktree)
+        report = json.loads(self.code_review(run, "rev-final", verdict="revise"))
+        report["rubric"][0]["status"] = "not_checked"
+        self.call("review", "--feature", name, "--report", "-", stdin=json.dumps(report))
+        self.call("finish", "--feature", name)
+        self.assertIn("final verdict", self.call("submit", "--feature", name, code=2)["error"])
+
+    def test_a_deferral_does_not_cover_a_new_issue_under_the_same_id(self):
+        name, worktree, run = self.feature(max_rounds=5)
+        self.round(name, worktree, "rev-1", [self.finding("R1-1", follow_up={"reason": "later"}), self.finding("R1-2")], text="v = 1\n")
+        self.call("defer", "--feature", name, "--finding", "R1-1", "--reason", "User: later")
+        self.assertEqual(self.call("finish", "--feature", name)["phase"], "needs_work")
+        self.commit(worktree, "v = 2\n")
+        run = self.call("submit", "--feature", name)
+        other = {**self.finding("R1-1"), "question": "Does save lose data?", "requested_change": "write atomically"}
+        self.call("review", "--feature", name, "--kind", "acceptance", "--report", "-", stdin=self.acceptance(run))
+        self.assertIn("different issue", self.call("review", "--feature", name, "--report", "-", stdin=self.code_review(run, "rev-1", [other]), code=2)["error"])
+        out = self.call("review", "--feature", name, "--report", "-", "--normalize", stdin=self.code_review(run, "rev-1", [other]))
+        self.assertNotEqual(out["blocking"][0].split(" ")[0], "R1-1")
+        self.assertNotEqual(self.call("finish", "--feature", name)["status"], "ready")
+
+    def test_an_earlier_checker_is_not_a_fresh_final_reviewer(self):
+        name, worktree, run = self.feature(max_rounds=5)
+        self.round(name, worktree, "rev-1", [self.finding("R1-1")], text="v = 1\n", checker="checker-1")
+        self.round(name, worktree, "rev-1", text="v = 2\n", checker="checker-2")
+        run = self.call("status", "--feature", name)
+        self.call("review", "--feature", name, "--report", "-", stdin=self.code_review(run, "checker-1"), code=2)
+
+    def test_failed_remote_delete_leaves_everything_for_a_retry(self):
+        name, worktree, run = self.feature()
+        origin = Path(self.temp.name) / "origin.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
+        self.git("remote", "add", "origin", str(origin))
+        self.commit(worktree)
+        subprocess.run(["git", "-C", str(worktree), "push", "-q", "origin", "hello"], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(origin), "config", "receive.denyDeletes", "true"], check=True)
+        self.call("cancel", "--feature", name, "--reason", "User: drop", "--delete-remote", code=2)
+        self.assertTrue(worktree.exists())
+        subprocess.run(["git", "-C", str(origin), "config", "receive.denyDeletes", "false"], check=True)
+        done = self.call("cancel", "--feature", name, "--reason", "User: drop", "--delete-remote")
+        self.assertEqual(done["remote_deleted"], "hello")
+        self.assertNotIn("hello", subprocess.run(["git", "-C", str(origin), "branch"], capture_output=True, text=True).stdout)

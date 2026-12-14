@@ -194,9 +194,16 @@ def round_reports(directory, number):
     return {name: read_json(folder / f"{name}.json") for name in ("review", "acceptance", "final-review") if (folder / f"{name}.json").exists()}
 
 
+def fingerprint(finding):
+    """Identity of a finding's content: a deferral covers this finding only,
+    not a different issue reported later under the same id."""
+    return digest(json.dumps([finding.get("question"), finding.get("requested_change"), finding.get("fails")], ensure_ascii=False))
+
+
 def is_deferred(run, finding, source):
     """Only review findings can be deferred; acceptance findings never are."""
-    return source != "acceptance" and finding["id"] in run.get("deferred", {})
+    entry = run.get("deferred", {}).get(finding["id"])
+    return source != "acceptance" and bool(entry) and entry.get("fingerprint") in (None, fingerprint(finding))
 
 
 def open_findings(directory, run, blocking_only=True, current=False):
@@ -486,7 +493,7 @@ def begin_round(ctx, args):
     candidate = snapshot(run)
     if candidate["digest"] in rejected_open(run):
         raise LoopError("The final review rejected this commit (" + ", ".join(rejected_open(run)[candidate["digest"]])
-                        + "). Commit a change, or the user defers those findings or accepts the run")
+                        + "). Commit a change, or the user defers those findings or accepts the run (accept)")
     previous_digest = run.get("evaluated_digest")
     run["candidate_digest"] = candidate["digest"]
     run["round"] += 1
@@ -552,18 +559,19 @@ def cmd_check(ctx, args):
 
 
 def final_reviewers(directory):
-    return {read_json(p)["reviewer_id"] for p in (directory / "rounds").glob("*/review.json")} | \
-           {read_json(p)["reviewer_id"] for p in (directory / "rounds").glob("*/final-review.json")}
+    """Every session that has evaluated this run in any role."""
+    return {read_json(p)["reviewer_id"] for name in ("review", "final-review", "acceptance") for p in (directory / "rounds").glob(f"*/{name}.json")}
 
 
 ID_PREFIX = {"review": "R", "final-review": "F", "acceptance": "A"}
 
 
-def unique_ids(directory, raw, name, number, normalize):
+def unique_ids(directory, raw, name, number, normalize, deferred_by_id=None):
     """A finding id names one finding in the run. Only the session that first
     raised an id may raise it again (a continuing reviewer re-checking its own
     finding); ids are unique within a report. Clashes are refused, or renamed
     with --normalize to ids no report uses or reserves."""
+    deferred_by_id = deferred_by_id or {}
     findings = [f for f in (raw.get("findings") or [] if isinstance(raw, dict) else []) if isinstance(f, dict)]
     me = raw.get("reviewer_id") if isinstance(raw, dict) else None
     owners = {}
@@ -575,11 +583,13 @@ def unique_ids(directory, raw, name, number, normalize):
     seen, clashes = set(), []
     for finding in findings:
         ident = finding.get("id")
-        if ident in seen or owners.get(ident, {me}) != {me}:
+        entry = deferred_by_id.get(ident)
+        changed = bool(entry) and entry.get("fingerprint") not in (None, fingerprint(finding))
+        if ident in seen or owners.get(ident, {me}) != {me} or changed:
             clashes.append(finding)
         seen.add(ident)
     if clashes and not normalize:
-        raise LoopError("Finding ids already used by another session or twice in this report: " + ", ".join(str(f.get("id")) for f in clashes)
+        raise LoopError("Finding ids already used by another session, twice in this report, or deferred for a different issue: " + ", ".join(str(f.get("id")) for f in clashes)
                         + "; rename them or pass --normalize")
     reserved = set(owners) | {f.get("id") for f in findings}
     count = 0
@@ -624,7 +634,7 @@ def cmd_review(ctx, args):
             raw.setdefault("normalized", []).append(f"reviewer_id {raw.get('reviewer_id')!r} -> launched session {args.session}")
         raw["reviewer_id"] = args.session
     name = "final-review" if final else args.kind
-    unique_ids(directory, raw, name, run["round"], args.normalize)
+    unique_ids(directory, raw, name, run["round"], args.normalize, run.get("deferred", {}))
     report = validate_review(raw, run, candidate, args.kind)
     other = round_dir / ("review.json" if args.kind == "acceptance" else "acceptance.json")
     if other.exists() and read_json(other)["reviewer_id"] == report["reviewer_id"]:
@@ -695,6 +705,9 @@ def checkpoint_reason(directory, run, reports, candidate):
     if reopened:
         return {"trigger": "reopened_area", "findings": [{"id": f["id"], "files": sorted(set(f["files"]) & fixed)} for f in reopened]}
     return None
+
+
+VERDICT_BLOCK = "final verdict (unchecked or uncovered rubric items)"
 
 
 def rejected_open(run):
@@ -782,7 +795,12 @@ def cmd_finish(ctx, args):
         run["sessions"]["review"] = reports["final-review"]["reviewer_id"]
         run["final_done"] = True
         run.pop("final_pending", None)
-        run.setdefault("rejected", {})[run["candidate_digest"]] = [f["id"] for f in reports["final-review"]["findings"] if f["severity"] == "blocking"]
+        final_report = reports["final-review"]
+        ids = [f["id"] for f in final_report["findings"] if f["severity"] == "blocking"]
+        covered = {item["id"] for item in final_report.get("rubric", []) if item["status"] == "fail"} <= {f.get("fails") for f in final_report["findings"] if f["severity"] == "blocking"}
+        if not ids or not covered or any(item["status"] not in ("pass", "fail") for item in final_report.get("rubric", [])):
+            ids.append(VERDICT_BLOCK)  # Not deferrable: the commit must change, or the user accepts the run.
+        run.setdefault("rejected", {})[run["candidate_digest"]] = ids
     reason = checkpoint_reason(directory, run, reports, candidate)
     if reason and run.get("unattended") and run["review_policy"].get("checkpoint", {}).get("unattended", "block") == "continue":
         notes.append(f"checkpoint skipped (unattended continue): {reason['trigger']}")
@@ -844,12 +862,16 @@ def cmd_defer(ctx, args):
     if args.file:
         value = read_json(args.file)
         ids += value if isinstance(value, list) else value.get("findings", [])
-    known = {f["id"]: p.stem for p in (directory / "rounds").glob("*/*review.json") for f in read_json(p)["findings"] if f["severity"] == "blocking"}
+    known = {}
+    for path in sorted((directory / "rounds").glob("*/*review.json"), key=lambda p: int(p.parent.name)):
+        for f in read_json(path)["findings"]:
+            if f["severity"] == "blocking":
+                known[f["id"]] = (path.stem, fingerprint(f))
     for identifier in ids:
         if identifier not in known:
             raise LoopError(f"{identifier} is not a blocking review finding of this run; acceptance criteria cannot be deferred")
     for identifier in ids:
-        run["deferred"][identifier] = {"reason": args.reason, "source": known[identifier], "at": now()}
+        run["deferred"][identifier] = {"reason": args.reason, "source": known[identifier][0], "fingerprint": known[identifier][1], "at": now()}
     if run["status"] in ("blocked", "exhausted", "checkpoint") and run["round"]:
         run["status"] = "active"
     run["phase"] = "evaluating" if run["status"] == "active" and run["round"] else run["phase"]
@@ -1158,7 +1180,8 @@ def worker_launch(ctx, args, lock_root, load):
         ctx["directory"], ctx["run"] = load()
         plan = prepare_launch(ctx, args)
         full = build_packet(ctx, args.role, full=True)[0]
-        if not plan["resume"] and round_kind(ctx["directory"], ctx["run"], args.role) == "continued":
+        generated_delta = prompt.startswith(f"# {args.role} packet:") and "(continued)" in prompt.splitlines()[0]
+        if not plan["resume"] and generated_delta:
             prompt = full  # A fresh session needs the whole packet, not a delta.
         plan["full_prompt"] = full
     destination = ctx["directory"] / "workers" / uuid.uuid4().hex[:12]
@@ -1402,8 +1425,12 @@ def cmd_cancel(ctx, args):
         if remote and not args.delete_remote:
             raise LoopError(f"Branch {branch} is published on origin. Ask the user, then cancel again with --delete-remote "
                             "(and close any open PR yourself), or --keep-remote", reason="published")
-    remove_scratch(state, run)
     report = {"cancelled": run["feature"], "reason": args.reason}
+    if remote:
+        # First, while ownership evidence still exists: a failed delete changes nothing and can be retried.
+        git(root, "push", f"--force-with-lease=refs/heads/{branch}:{remote}", "origin", "--delete", branch)
+        report["remote_deleted"] = branch
+    remove_scratch(state, run)
     if not owned:
         report["kept"] = f"worktree {workspace} and its branch: not created by `worktree` for this feature, recreated since, or in use elsewhere"
     else:
@@ -1411,9 +1438,6 @@ def cmd_cancel(ctx, args):
         report["worktree_removed"] = str(workspace)
         if subprocess.run(["git", "-C", str(root), "branch", "-D", branch], capture_output=True).returncode == 0:
             report["branch_deleted"] = branch
-        if remote:
-            git(root, "push", f"--force-with-lease=refs/heads/{branch}:{remote}", "origin", "--delete", branch)
-            report["remote_deleted"] = branch
         owner_path.unlink()
     shutil.rmtree(directory)
     report["kept_files"] = sorted(p.name for p in directory.parent.iterdir())
