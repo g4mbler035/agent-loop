@@ -379,3 +379,36 @@ class WorkerFailureTests(EvaluatorSandboxTests):
     def test_review_log_template_exists(self):
         from test_v03 import TEMPLATES
         self.assertIn("Reviewer value:", (TEMPLATES / "review-log.md").read_text())
+
+
+FAKE_CLI_NO_RESUME = r'''
+import json, os, sys
+from pathlib import Path
+prompt = sys.stdin.read()
+if "--resume" in sys.argv:
+    print("No conversation found with session ID", file=sys.stderr)
+    sys.exit(1)
+Path(os.environ["LOOP_FAKE_PROMPT_OUT"]).write_text(prompt)
+print(json.dumps({"session_id": "fake-" + os.urandom(4).hex(), "result": "ok", "modelUsage": {"m": {"outputTokens": 1}}}))
+'''
+
+
+class ResumeFallbackTests(Project):
+    fake_claude = EvaluatorSandboxTests.fake_claude
+    submitted = EvaluatorSandboxTests.submitted
+
+    def test_failed_resume_keeps_supplied_text_with_the_full_packet(self):
+        run = self.submitted()
+        prompt = self.root / ".loop/prompt.md"
+        prompt.write_text("review")
+        out = Path(self.temp.name) / "prompt-seen.txt"
+        env = {**self.fake_claude(), "LOOP_FAKE_PROMPT_OUT": str(out)}
+        with mock.patch.dict(os.environ, env):
+            self.call("worker-launch", "--run", run["id"], "--role", "review", "--prompt", prompt)
+            (Path(self.temp.name) / "fakebin" / "fake_claude.py").write_text(FAKE_CLI_NO_RESUME)
+            prompt.write_text("review\n\nRun the recovery check first.\n")
+            state = self.call("worker-launch", "--run", run["id"], "--role", "review", "--prompt", prompt)
+        self.assertTrue(state["launched"]["fallback"])
+        seen = out.read_text()
+        self.assertIn("## Criteria", seen)
+        self.assertIn("Run the recovery check first.", seen)

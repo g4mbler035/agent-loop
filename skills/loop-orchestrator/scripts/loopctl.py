@@ -195,10 +195,12 @@ def round_reports(directory, number):
 
 
 def fingerprint(finding):
-    """Identity of a finding's content and scope: a deferral covers this
-    finding only, not a different issue or another file under the same id."""
-    return digest(json.dumps([finding.get("question"), finding.get("requested_change"), finding.get("fails"),
-                              sorted(finding.get("files") or [])], ensure_ascii=False))
+    """Identity of the whole finding except its id, severity and follow-up
+    note: a deferral covers this finding only. Any change in what it says,
+    where, or what resolves it is a new issue that needs its own decision."""
+    content = {k: v for k, v in finding.items() if k not in ("id", "severity", "follow_up")}
+    content["files"] = sorted(content.get("files") or [])
+    return digest(json.dumps(content, ensure_ascii=False, sort_keys=True))
 
 
 def is_deferred(run, finding, source):
@@ -1173,13 +1175,16 @@ def run_worker(plan, prompt, destination):
     return record
 
 
-def fresh_prompt(supplied, delta, full, role):
+def fresh_prompt(supplied, delta, full, role, fallback=False):
     """A fresh session needs the whole packet, not a delta. The exact generated
-    delta is replaced; an edited one is kept as given after the full context."""
+    packet is replaced; any other text is kept as given after the full context.
+    An explicit fresh launch with the operator's own prompt keeps it alone; a
+    fallback from a failed resume always adds the full context."""
     lines = supplied.splitlines()
-    if not lines or not (lines[0].startswith(f"# {role} packet:") and "(continued)" in lines[0]):
+    generated = bool(lines) and lines[0].startswith(f"# {role} packet:") and "(continued)" in lines[0]
+    if not generated and not fallback:
         return supplied
-    if supplied.strip() == delta.strip():
+    if supplied.strip() in (delta.strip(), full.strip()):
         return full
     return f"{full}\n\n---\n\n## Supplied prompt (kept as given; the full context above replaces its delta)\n\n{supplied}"
 
@@ -1191,10 +1196,10 @@ def worker_launch(ctx, args, lock_root, load):
     with locked(lock_root, wait=60):
         ctx["directory"], ctx["run"] = load()
         plan = prepare_launch(ctx, args)
-        full = build_packet(ctx, args.role, full=True)[0]
+        full, delta = build_packet(ctx, args.role, full=True)[0], build_packet(ctx, args.role)[0]
+        plan["full_prompt"] = fresh_prompt(prompt, delta, full, args.role, fallback=True)
         if not plan["resume"]:
-            prompt = fresh_prompt(prompt, build_packet(ctx, args.role)[0], full, args.role)
-        plan["full_prompt"] = full
+            prompt = fresh_prompt(prompt, delta, full, args.role)
     destination = ctx["directory"] / "workers" / uuid.uuid4().hex[:12]
     try:
         record = run_worker(plan, prompt, destination)

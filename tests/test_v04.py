@@ -585,3 +585,16 @@ class FourthReviewRegressionTests(Feature):
         self.assertTrue(out.startswith(full))
         self.assertIn("Run the recovery check first.", out)
         self.assertEqual(loopctl.fresh_prompt("my own prompt", delta, full, "review"), "my own prompt")
+
+    def test_a_deferral_does_not_cover_another_issue_in_the_same_file(self):
+        name, worktree, run = self.feature(max_rounds=5)
+        self.round(name, worktree, "rev-1", [self.finding("R1-1", files=("metrics.py",), evidence="metrics written twice", follow_up={"reason": "later"}), self.finding("R1-2")], text="v = 1\n")
+        self.call("defer", "--feature", name, "--finding", "R1-1", "--reason", "User: later")
+        self.assertEqual(self.call("finish", "--feature", name)["phase"], "needs_work")
+        self.commit(worktree, "v = 2\n")
+        run = self.call("submit", "--feature", name)
+        other = self.finding("R1-1", files=("metrics.py",), evidence="customer charged twice", resolution_condition="one charge per order")
+        self.call("review", "--feature", name, "--kind", "acceptance", "--report", "-", stdin=self.acceptance(run))
+        self.assertIn("different issue", self.call("review", "--feature", name, "--report", "-", stdin=self.code_review(run, "rev-1", [other]), code=2)["error"])
+        self.call("review", "--feature", name, "--report", "-", "--normalize", stdin=self.code_review(run, "rev-1", [other]))
+        self.assertNotEqual(self.call("finish", "--feature", name)["status"], "ready")
