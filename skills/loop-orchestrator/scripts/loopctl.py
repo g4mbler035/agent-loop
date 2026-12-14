@@ -195,9 +195,10 @@ def round_reports(directory, number):
 
 
 def fingerprint(finding):
-    """Identity of a finding's content: a deferral covers this finding only,
-    not a different issue reported later under the same id."""
-    return digest(json.dumps([finding.get("question"), finding.get("requested_change"), finding.get("fails")], ensure_ascii=False))
+    """Identity of a finding's content and scope: a deferral covers this
+    finding only, not a different issue or another file under the same id."""
+    return digest(json.dumps([finding.get("question"), finding.get("requested_change"), finding.get("fails"),
+                              sorted(finding.get("files") or [])], ensure_ascii=False))
 
 
 def is_deferred(run, finding, source):
@@ -1172,6 +1173,17 @@ def run_worker(plan, prompt, destination):
     return record
 
 
+def fresh_prompt(supplied, delta, full, role):
+    """A fresh session needs the whole packet, not a delta. The exact generated
+    delta is replaced; an edited one is kept as given after the full context."""
+    lines = supplied.splitlines()
+    if not lines or not (lines[0].startswith(f"# {role} packet:") and "(continued)" in lines[0]):
+        return supplied
+    if supplied.strip() == delta.strip():
+        return full
+    return f"{full}\n\n---\n\n## Supplied prompt (kept as given; the full context above replaces its delta)\n\n{supplied}"
+
+
 def worker_launch(ctx, args, lock_root, load):
     """worker-launch holds the run lock only to prepare and to register, so
     the acceptance checker and the reviewer can run at the same time."""
@@ -1180,9 +1192,8 @@ def worker_launch(ctx, args, lock_root, load):
         ctx["directory"], ctx["run"] = load()
         plan = prepare_launch(ctx, args)
         full = build_packet(ctx, args.role, full=True)[0]
-        generated_delta = prompt.startswith(f"# {args.role} packet:") and "(continued)" in prompt.splitlines()[0]
-        if not plan["resume"] and generated_delta:
-            prompt = full  # A fresh session needs the whole packet, not a delta.
+        if not plan["resume"]:
+            prompt = fresh_prompt(prompt, build_packet(ctx, args.role)[0], full, args.role)
         plan["full_prompt"] = full
     destination = ctx["directory"] / "workers" / uuid.uuid4().hex[:12]
     try:

@@ -557,3 +557,31 @@ class ThirdReviewRegressionTests(Feature):
         done = self.call("cancel", "--feature", name, "--reason", "User: drop", "--delete-remote")
         self.assertEqual(done["remote_deleted"], "hello")
         self.assertNotIn("hello", subprocess.run(["git", "-C", str(origin), "branch"], capture_output=True, text=True).stdout)
+
+
+class FourthReviewRegressionTests(Feature):
+    """PR #7 fourth review."""
+
+    def test_a_deferral_does_not_cover_the_same_issue_in_another_file(self):
+        name, worktree, run = self.feature(max_rounds=5)
+        self.round(name, worktree, "rev-1", [self.finding("R1-1", files=("metrics.py",), follow_up={"reason": "later"}), self.finding("R1-2")], text="v = 1\n")
+        self.call("defer", "--feature", name, "--finding", "R1-1", "--reason", "User: later")
+        self.assertEqual(self.call("finish", "--feature", name)["phase"], "needs_work")
+        self.commit(worktree, "v = 2\n")
+        run = self.call("submit", "--feature", name)
+        moved = self.finding("R1-1", files=("invoices.py",))
+        self.call("review", "--feature", name, "--kind", "acceptance", "--report", "-", stdin=self.acceptance(run))
+        self.assertIn("different issue", self.call("review", "--feature", name, "--report", "-", stdin=self.code_review(run, "rev-1", [moved]), code=2)["error"])
+        self.call("review", "--feature", name, "--report", "-", "--normalize", stdin=self.code_review(run, "rev-1", [moved]))
+        self.assertNotEqual(self.call("finish", "--feature", name)["status"], "ready")
+
+    def test_fresh_launch_keeps_text_added_to_a_generated_delta(self):
+        import loopctl
+        delta = "# review packet: f, round 2 (continued)\nRole file: x\n\n## Changes\n- a"
+        full = "# review packet: f, round 2 (first)\n## Criteria\n- AC-1"
+        self.assertEqual(loopctl.fresh_prompt(delta + "\n", delta, full, "review"), full)
+        edited = delta + "\n\nRun the recovery check first.\n"
+        out = loopctl.fresh_prompt(edited, delta, full, "review")
+        self.assertTrue(out.startswith(full))
+        self.assertIn("Run the recovery check first.", out)
+        self.assertEqual(loopctl.fresh_prompt("my own prompt", delta, full, "review"), "my own prompt")
